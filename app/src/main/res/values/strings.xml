@@ -163,4 +163,26 @@
     <string name="settings_reduce_motion">Reduce motion</string>
     <string name="settings_reduce_motion_hint">Turns the wobble of the icons, the magnification of the dock and the movement of the pages off.</string>
     <string name="library_recents">Recents</string>
+    <string name="onboarding_title">Welcome</string>
+    <string name="onboarding_welcome">A home screen that behaves like the one you know. Make it the launcher of your phone, so every press of the home button lands here.</string>
+    <string name="onboarding_pick">Pick the apps you want on your home screen. You can change all of this later.</string>
+    <string name="onboarding_set_default">Set as the launcher</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_done">Start</string>
+    <string name="action_add_icon">Add a second icon</string>
+    <string name="pair_mode_app">The app</string>
+    <string name="pair_mode_shortcut">Quick action</string>
+    <string name="pair_mode_website">Website</string>
+    <string name="pair_created">Second icon added to the home screen</string>
+    <string name="action_edit_actions">Edit the quick actions</string>
+    <string name="settings_wallpaper_dim">Darken the wallpaper</string>
+    <string name="settings_wallpaper_blur">Blur the wallpaper</string>
+    <string name="settings_icon_shape">Icon shape</string>
+    <string name="settings_shape_squircle">Squircle</string>
+    <string name="settings_shape_circle">Circle</string>
+    <string name="settings_shape_rounded">Rounded</string>
+    <string name="settings_grid_spacing">Room between the icons</string>
+    <string name="settings_dock_magnification">Grow the dock icons</string>
+    <string name="settings_clock_home">A big clock on the home screen</string>
+    <string name="library_scrubber">Jump to a letter</string>
 </resources>

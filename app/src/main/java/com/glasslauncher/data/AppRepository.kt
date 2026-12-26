@@ -251,6 +251,24 @@ class AppRepository(private val context: Context) {
     }
 
     /**
+     * Starts a second icon of an app: the app itself, one of its quick actions, or a
+     * website.
+     */
+    fun launchPair(pair: AppPair) {
+        val intent = when (val target = pair.target) {
+            is AppPair.Target.App -> Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = ComponentName.unflattenFromString(target.componentName)
+            }
+            is AppPair.Target.Shortcut -> shortcutIntents[target.shortcutId]
+                ?.let { Intent(it) }
+            is AppPair.Target.Website -> Intent(Intent.ACTION_VIEW, Uri.parse(target.url))
+        } ?: return
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    /**
      * Starts a quick action the user made: open a website, open a page of the system
      * settings, take a photo or call a number.
      */

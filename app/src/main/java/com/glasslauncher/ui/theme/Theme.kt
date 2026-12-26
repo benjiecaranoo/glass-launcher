@@ -19,6 +19,26 @@ enum class IconSize(val sizeDp: Int) {
     }
 }
 
+/** The shape the app icons are drawn with. */
+enum class IconShape {
+    /** The iOS shape: a rounded square. */
+    SQUIRCLE,
+
+    /** A circle. */
+    CIRCLE,
+
+    /** A soft rounded square. */
+    ROUNDED;
+
+    companion object {
+        fun fromName(name: String?): IconShape =
+            entries.firstOrNull { it.name == name } ?: SQUIRCLE
+    }
+}
+
+/** The shape the icons use. The user can pick one in the settings. */
+val LocalIconShape = staticCompositionLocalOf { IconShape.SQUIRCLE }
+
 /** iOS-style glass chrome drawn over the wallpaper. */
 data class LauncherPalette(
     val onWallpaper: Color,

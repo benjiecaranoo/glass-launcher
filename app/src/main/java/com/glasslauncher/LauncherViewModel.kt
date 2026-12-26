@@ -23,6 +23,9 @@ import com.glasslauncher.data.HomeOrdering
 import com.glasslauncher.data.HomePages
 import com.glasslauncher.data.LayoutBackup
 import com.glasslauncher.data.CustomShortcutStore
+import com.glasslauncher.data.AppPair
+import com.glasslauncher.data.AppPairStore
+import com.glasslauncher.data.ShortcutSelection
 import com.glasslauncher.data.LabelStore
 import com.glasslauncher.data.LauncherSettings
 import com.glasslauncher.data.PinnedAppsStore
@@ -50,6 +53,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val crashTracker = CrashTracker(application)
     private val launchStore = LaunchStore(application)
     private val customShortcutStore = CustomShortcutStore(application)
+    private val appPairStore = AppPairStore(application)
+    private val shortcutSelection = ShortcutSelection(application)
 
     private var preloadJob: Job? = null
 
@@ -126,7 +131,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
 
-                val settings = settingsStore.load()
+                var settings = settingsStore.load()
+                // A launcher that was already in use does not need the welcome flow
+                // again, so an upgrade never shows it.
+                if (!settings.onboardingDone && saved.isNotEmpty()) {
+                    settings = settings.copy(onboardingDone = true)
+                    settingsStore.save(settings)
+                }
                 val pinned = socialsFirst(apps, resolvePins(saved, apps, folders), settings, inFolders)
                 if (pinned.map { it.key } != saved) pinnedStore.save(pinned.map { it.key })
                 val hidden = settingsStore.loadHidden().filter { key -> apps.any { it.key == key } }.toSet()
@@ -183,6 +194,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 componentName = ComponentName("gap", key),
                 isGap = true,
             )
+        } else if (AppEntry.isPairKey(key)) {
+            resolvePairEntry(key)
         } else if (AppEntry.isCustomKey(key)) {
             resolveCustomEntry(key)
         } else if (AppEntry.isShortcutKey(key)) {
@@ -321,6 +334,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             removeCustomShortcut(entry)
             return
         }
+        // A second icon of an app goes away with it too.
+        if (entry.pairId != null) {
+            removePair(entry)
+            return
+        }
         captureUndo(R.string.undo_removed_from_home)
         val keys = _state.value.pinned.map { it.key }.filter { it != entry.key }
         pinnedStore.save(keys)
@@ -452,6 +470,120 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             componentName = ComponentName(packageName, ""),
             shortcutId = shortcutId,
         )
+    }
+
+    /**
+     * A second icon of an app: the app itself with another name, one of its quick
+     * actions, or a website.
+     */
+    private fun resolvePairEntry(key: String): AppEntry? {
+        val id = key.removePrefix(AppEntry.PAIR_PREFIX)
+        val pair = appPairStore.load().firstOrNull { it.id == id } ?: return null
+        return AppEntry(
+            key = key,
+            label = pair.label,
+            packageName = pair.packageName,
+            componentName = ComponentName(pair.packageName, ""),
+            pairId = pair.id,
+        )
+    }
+
+    /**
+     * The pair behind a home icon, if the icon is a second icon of an app.
+     */
+    fun pairFor(entry: AppEntry): AppPair? {
+        val id = entry.pairId ?: return null
+        return appPairStore.load().firstOrNull { it.id == id }
+    }
+
+    /**
+     * Makes a second icon of an app and puts it on the home screen.
+     */
+    fun createPair(
+        label: String,
+        packageName: String,
+        target: AppPair.Target,
+    ) {
+        val name = cleanName(label)
+        if (name.isBlank()) return
+        val pair = AppPair(
+            id = "p" + System.currentTimeMillis(),
+            packageName = packageName,
+            label = name,
+            target = target,
+        )
+        appPairStore.save(appPairStore.load() + pair)
+        val key = AppEntry.pairKey(pair.id)
+        if (!_state.value.pinned.map { it.key }.contains(key)) {
+            pinnedStore.save(_state.value.pinned.map { it.key } + key)
+        }
+        toast(R.string.pair_created)
+        refresh()
+    }
+
+    /** Takes a second icon off the home screen and forgets it. */
+    fun removePair(entry: AppEntry) {
+        val id = entry.pairId ?: return
+        appPairStore.save(appPairStore.load().filter { it.id != id })
+        pinnedStore.save(_state.value.pinned.map { it.key }.filter { it != entry.key })
+        refresh()
+    }
+
+    /**
+     * The quick actions of an app that should be shown: the ones the user picked, or
+     * all of them when the user did not choose.
+     */
+    fun selectedShortcuts(packageName: String, all: List<AppShortcut>): List<AppShortcut> {
+        val chosen = shortcutSelection.selection(packageName) ?: return all
+        val byId = all.associateBy { it.id }
+        return chosen.mapNotNull { byId[it] }
+    }
+
+    /**
+     * Saves which quick actions of an app are shown in the long-press menu.
+     */
+    fun saveShortcutSelection(packageName: String, ids: List<String>) {
+        shortcutSelection.save(packageName, ids)
+        refresh()
+    }
+
+    /**
+     * The apps and the folders, as they can be searched. A folder also matches when
+     * one of the apps inside it matches.
+     */
+    fun searchEntries(): List<AppEntry> {
+        val apps = _state.value.apps
+        val folders = _state.value.folders
+        val byKey = apps.associateBy { it.key }
+        return apps + folders.map { folder ->
+            AppEntry(
+                key = Folder.keyOf(folder.id),
+                label = folder.name,
+                packageName = "",
+                componentName = ComponentName("folder", folder.id),
+                isFolder = true,
+                folderMembers = folder.memberKeys.mapNotNull { byKey[it] },
+            )
+        }
+    }
+
+    /**
+     * The quick actions an app has, for the editor: the ones the user picked, or all
+     * of them when the user did not choose.
+     */
+    fun shortcutSelectionForEditor(packageName: String, all: List<AppShortcut>): List<String> =
+        shortcutSelection.selection(packageName) ?: all.map { it.id }
+
+    /**
+     * The welcome flow is done: the apps the user picked go on the home screen.
+     */
+    fun finishOnboarding(pickedKeys: Set<String>) {
+        val apps = _state.value.apps.filter { it.key in pickedKeys }
+        if (apps.isNotEmpty()) {
+            pinnedStore.save(apps.map { it.key })
+        }
+        updateSettings { it.copy(onboardingDone = true) }
+        refresh()
     }
 
     /**
@@ -799,7 +931,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun launch(entry: AppEntry) = repository.launch(entry)
+    fun launch(entry: AppEntry) {
+        // A second icon opens what it was made for.
+        val pair = pairFor(entry)
+        if (pair != null) {
+            repository.launchPair(pair)
+            return
+        }
+        repository.launch(entry)
+    }
 
     fun openAppInfo(entry: AppEntry) = repository.openAppInfo(entry)
 

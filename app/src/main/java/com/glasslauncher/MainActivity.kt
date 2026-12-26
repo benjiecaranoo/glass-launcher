@@ -114,6 +114,20 @@ class MainActivity : ComponentActivity() {
                 onCreateCustomShortcut = { label, kind, value ->
                     viewModel.createCustomShortcut(label, kind, value)
                 },
+                onCreatePair = { label, packageName, target ->
+                    viewModel.createPair(label, packageName, target)
+                },
+                onSelectedShortcuts = { packageName, all ->
+                    viewModel.selectedShortcuts(packageName, all)
+                },
+                onShortcutSelectionForEditor = { packageName, all ->
+                    viewModel.shortcutSelectionForEditor(packageName, all)
+                },
+                onSaveShortcutSelection = { packageName, ids ->
+                    viewModel.saveShortcutSelection(packageName, ids)
+                },
+                onFinishOnboarding = { picked -> viewModel.finishOnboarding(picked) },
+                onSetDefault = ::openHomeSettings,
             )
         }
     }

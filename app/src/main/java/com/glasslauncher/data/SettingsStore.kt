@@ -1,6 +1,7 @@
 package com.glasslauncher.data
 
 import android.content.Context
+import com.glasslauncher.ui.theme.IconShape
 import com.glasslauncher.ui.theme.IconSize
 
 data class LauncherSettings(
@@ -17,6 +18,20 @@ data class LauncherSettings(
     val useIconPack: Boolean = false,
     /** Turns the wobble, the magnification and the parallax off. */
     val reduceMotion: Boolean = false,
+    /** How dark the picture behind the icons is, from 0 to 0.8. */
+    val wallpaperDim: Float = 0.15f,
+    /** Whether the picture behind the icons is blurred. */
+    val wallpaperBlur: Boolean = false,
+    /** The shape of the icons. */
+    val iconShape: IconShape = IconShape.SQUIRCLE,
+    /** The room between the icons, in pixels. */
+    val gridSpacing: Int = 0,
+    /** Whether the icon under the finger grows in the dock. */
+    val dockMagnification: Boolean = true,
+    /** Whether the welcome flow has been done. */
+    val onboardingDone: Boolean = false,
+    /** Whether a big clock sits on the home screen. */
+    val showClockHome: Boolean = false,
 ) {
     /** Home pages scroll horizontally, so pins are effectively uncapped. */
     val maxPinned: Int get() = 240
@@ -41,6 +56,13 @@ class SettingsStore(context: Context) {
         wallpaperPath = prefs.getString(KEY_WALLPAPER, null)?.takeIf { it.isNotBlank() },
         useIconPack = prefs.getBoolean(KEY_ICON_PACK, false),
         reduceMotion = prefs.getBoolean(KEY_REDUCE_MOTION, false),
+        wallpaperDim = prefs.getFloat(KEY_WALLPAPER_DIM, 0.15f).coerceIn(0f, 0.8f),
+        wallpaperBlur = prefs.getBoolean(KEY_WALLPAPER_BLUR, false),
+        iconShape = IconShape.fromName(prefs.getString(KEY_ICON_SHAPE, null)),
+        gridSpacing = prefs.getInt(KEY_GRID_SPACING, 0).coerceIn(0, 16),
+        dockMagnification = prefs.getBoolean(KEY_DOCK_MAGNIFICATION, true),
+        onboardingDone = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
+        showClockHome = prefs.getBoolean(KEY_CLOCK_HOME, false),
     )
 
     fun save(settings: LauncherSettings) {
@@ -54,6 +76,13 @@ class SettingsStore(context: Context) {
             .putString(KEY_WALLPAPER, settings.wallpaperPath)
             .putBoolean(KEY_ICON_PACK, settings.useIconPack)
             .putBoolean(KEY_REDUCE_MOTION, settings.reduceMotion)
+            .putFloat(KEY_WALLPAPER_DIM, settings.wallpaperDim)
+            .putBoolean(KEY_WALLPAPER_BLUR, settings.wallpaperBlur)
+            .putString(KEY_ICON_SHAPE, settings.iconShape.name)
+            .putInt(KEY_GRID_SPACING, settings.gridSpacing)
+            .putBoolean(KEY_DOCK_MAGNIFICATION, settings.dockMagnification)
+            .putBoolean(KEY_ONBOARDING_DONE, settings.onboardingDone)
+            .putBoolean(KEY_CLOCK_HOME, settings.showClockHome)
             .apply()
     }
 
@@ -81,5 +110,12 @@ class SettingsStore(context: Context) {
         const val KEY_WALLPAPER = "wallpaper_path"
         const val KEY_ICON_PACK = "use_icon_pack"
         const val KEY_REDUCE_MOTION = "reduce_motion"
+        const val KEY_WALLPAPER_DIM = "wallpaper_dim"
+        const val KEY_WALLPAPER_BLUR = "wallpaper_blur"
+        const val KEY_ICON_SHAPE = "icon_shape"
+        const val KEY_GRID_SPACING = "grid_spacing"
+        const val KEY_DOCK_MAGNIFICATION = "dock_magnification"
+        const val KEY_ONBOARDING_DONE = "onboarding_done"
+        const val KEY_CLOCK_HOME = "clock_home"
     }
 }

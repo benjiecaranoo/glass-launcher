@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -67,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -98,10 +100,12 @@ import android.graphics.BitmapFactory
 import com.glasslauncher.R
 import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.Folder
+import com.glasslauncher.data.FuzzyMatch
 import com.glasslauncher.data.LibraryCategories
 import com.glasslauncher.model.AppEntry
 import com.glasslauncher.ui.PageSlots
 import com.glasslauncher.ui.components.AppIconTile
+import com.glasslauncher.ui.components.ClockHeader
 import com.glasslauncher.ui.components.DragOverlayState
 import com.glasslauncher.ui.components.PageGeometry
 import com.glasslauncher.ui.components.DraggableAppTile
@@ -292,14 +296,17 @@ fun IosHome(
                 Image(
                     bitmap = picture,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(if (state.settings.wallpaperBlur) 14.dp else 0.dp),
                     contentScale = ContentScale.Crop,
                 )
-                // A veil over the picture, so the labels stay readable.
+                // A veil over the picture, so the labels stay readable. How dark it is
+                // is up to the user.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.32f))
+                        .background(Color.Black.copy(alpha = state.settings.wallpaperDim))
                 )
             }
         }
@@ -358,6 +365,8 @@ fun IosHome(
                     onRemoveFromHome = onRemoveFromHome,
                     onLeaveSpace = onLeaveSpace,
                     reduceMotion = reduceMotion,
+                    showClock = state.settings.showClockHome,
+                    spacing = state.settings.gridSpacing.dp,
                     selectedKeys = selectedKeys,
                     onToggleSelect = { entry ->
                         selectedKeys = if (entry.key in selectedKeys) {
@@ -486,6 +495,7 @@ fun IosHome(
                     dragOverlay = dragOverlay,
                     iconSize = state.settings.iconSize.sizeDp.dp,
                     reduceMotion = reduceMotion,
+                    dockMagnification = state.settings.dockMagnification,
                     highlightSlot = dockHoverSlot,
                     onBounds = { dockBounds = it },
                     onLaunch = onLaunch,
@@ -632,6 +642,10 @@ private fun HomePage(
     onOpenHomeSettings: () -> Unit,
     isLoading: Boolean,
     showDefaultButton: Boolean,
+    /** A big clock above the icons. */
+    showClock: Boolean = false,
+    /** The room between the icons. */
+    spacing: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
@@ -645,6 +659,9 @@ private fun HomePage(
             .padding(top = 12.dp, bottom = chromeHeight)
             .padding(horizontal = 14.dp),
     ) {
+        if (showClock) {
+            ClockHeader(modifier = Modifier.padding(bottom = 8.dp))
+        }
         if (slice.isEmpty()) {
             EmptyPage(
                 isLoading = isLoading,
@@ -678,6 +695,7 @@ private fun HomePage(
                 selectedKeys = selectedKeys,
                 onToggleSelect = onToggleSelect,
                 reduceMotion = reduceMotion,
+                spacing = spacing,
             )
         }
     }
@@ -713,10 +731,12 @@ private fun PageGrid(
     selectedKeys: Set<String>,
     onToggleSelect: (AppEntry) -> Unit,
     reduceMotion: Boolean,
+    /** The room between the icons. */
+    spacing: Dp = 0.dp,
 ) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
-    val rowSpacingPx = with(density) { ROW_SPACING.toPx() }
+    val rowSpacingPx = with(density) { (ROW_SPACING + spacing).toPx() }
     val dockExtraPx = with(density) { DOCK_DROP_EXTRA.toPx() }
     val iconSizePx = with(density) { iconSize.toPx() }
 
@@ -750,7 +770,7 @@ private fun PageGrid(
                     rowSpacing = rowSpacingPx,
                 )
             },
-        verticalArrangement = Arrangement.spacedBy(ROW_SPACING),
+        verticalArrangement = Arrangement.spacedBy(ROW_SPACING + spacing),
     ) {
         order.chunked(columns).forEach { row ->
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -760,6 +780,7 @@ private fun PageGrid(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .padding(horizontal = spacing / 2)
                             .onGloballyPositioned {
                                 if (cellSize == IntSize.Zero) cellSize = it.size
                                 if (entry.isFolder) folderBounds[entry.key] = it.boundsInRoot()
@@ -1086,11 +1107,36 @@ private fun AppLibraryPage(
     val removeHomeLabel = stringResource(R.string.action_remove_home)
     val hideLabel = stringResource(R.string.action_hide)
     val moreLabel = stringResource(R.string.action_more)
+    // A few letters are enough: "gm" finds Gmail.
     val filtered = remember(apps, query) {
-        val needle = query.trim().lowercase()
-        if (needle.isEmpty()) apps else apps.filter { it.searchKey.contains(needle) }
+        if (query.isBlank()) {
+            apps
+        } else {
+            FuzzyMatch.search(query, apps) { it.label }
+        }
+    }
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    // The letters of the rail, and the row each of them jumps to.
+    val letterRows = remember(sections, recent) {
+        val map = LinkedHashMap<String, Int>()
+        var index = 1 // the title of the library comes first
+        if (recent.isNotEmpty()) index += 1
+        sections.forEach { (_, members) ->
+            index += 1 // the heading of the group
+            members.forEach { entry ->
+                val letter = entry.label.trim().firstOrNull { it.isLetter() }
+                    ?.uppercase()
+                    ?.toString()
+                    ?: "#"
+                if (!map.containsKey(letter)) map[letter] = index
+                index += 1
+            }
+        }
+        map
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1126,6 +1172,7 @@ private fun AppLibraryPage(
         Spacer(Modifier.height(12.dp))
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
+            state = gridState,
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = CHROME_HEIGHT, top = 4.dp),
@@ -1213,6 +1260,24 @@ private fun AppLibraryPage(
                 )
                 }
             }
+        }
+    }
+
+        // The rail of letters on the right: tap one to jump to the first app that
+        // starts with it.
+        if (letterRows.size > 1) {
+            ScrubberRail(
+                letters = letterRows.keys.toList(),
+                onPick = { letter ->
+                    letterRows[letter]?.let { index ->
+                        scope.launch { gridState.scrollToItem(index) }
+                    }
+                },
+                tint = palette.onWallpaperMuted,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 2.dp),
+            )
         }
     }
 }
@@ -1439,6 +1504,8 @@ private fun GlassDock(
     dragOverlay: DragOverlayState,
     iconSize: Dp,
     reduceMotion: Boolean = false,
+    /** Whether the icon under the finger grows. */
+    dockMagnification: Boolean = true,
     highlightSlot: Int?,
     onBounds: (Rect) -> Unit,
     onLaunch: (AppEntry) -> Unit,
@@ -1555,7 +1622,7 @@ private fun GlassDock(
                             Modifier
                         }).graphicsLayer {
                             // iOS 16 dock: the icon under the finger grows and lifts.
-                            if (cellWidth > 0f && !reduceMotion) {
+                            if (cellWidth > 0f && !reduceMotion && dockMagnification) {
                                 val center = slot * cellWidth + cellWidth / 2f
                                 val distance = abs(center - pointerX)
                                 val proximity = if (touching) {

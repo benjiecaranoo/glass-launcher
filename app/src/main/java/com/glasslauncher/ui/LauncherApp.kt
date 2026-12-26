@@ -37,9 +37,11 @@ import androidx.compose.ui.unit.dp
 import com.glasslauncher.LauncherUiState
 import com.glasslauncher.LauncherViewModel
 import com.glasslauncher.R
+import android.content.ComponentName
 import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.BadgeCounts
 import com.glasslauncher.data.CustomShortcut
+import com.glasslauncher.data.AppPair
 import com.glasslauncher.data.Folder
 import com.glasslauncher.data.LauncherSettings
 import com.glasslauncher.data.NotificationPreviews
@@ -52,6 +54,7 @@ import com.glasslauncher.ui.components.LocalIconCache
 import com.glasslauncher.ui.components.LocalIconLoader
 import com.glasslauncher.ui.components.LocalMoveHome
 import com.glasslauncher.ui.theme.GlassLauncherTheme
+import com.glasslauncher.ui.theme.LocalIconShape
 import com.glasslauncher.ui.theme.LocalPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -119,11 +122,25 @@ fun LauncherApp(
     onImportLayout: () -> Unit = {},
     /** Makes a quick action of the user's own. */
     onCreateCustomShortcut: (String, CustomShortcut.Kind, String) -> Unit = { _, _, _ -> },
+    /** Makes a second icon of an app. */
+    onCreatePair: (String, String, AppPair.Target) -> Unit = { _, _, _ -> },
+    /** The quick actions of an app that should be shown. */
+    onSelectedShortcuts: (String, List<AppShortcut>) -> List<AppShortcut> = { _, all -> all },
+    /** The quick actions an app has, for the editor. */
+    onShortcutSelectionForEditor: (String, List<AppShortcut>) -> List<String> = { _, all -> all.map { it.id } },
+    /** Saves which quick actions of an app are shown. */
+    onSaveShortcutSelection: (String, List<String>) -> Unit = { _, _ -> },
+    /** The welcome flow is done, with the apps the user picked. */
+    onFinishOnboarding: (Set<String>) -> Unit = {},
+    /** Sends the user to the page where the default launcher is set. */
+    onSetDefault: () -> Unit = {},
 ) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
     var customShortcutOpen by rememberSaveable { mutableStateOf(false) }
+    var pairOpen by rememberSaveable { mutableStateOf(false) }
+    var shortcutEditorOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -169,6 +186,20 @@ fun LauncherApp(
     val selectedApp = remember(state.apps, state.pinned, selectedKey) {
         (state.apps + state.pinned).firstOrNull { it.key == selectedKey }
     }
+    // The apps and the folders, so a search can find a folder by one of its apps.
+    val searchEntries = remember(state.apps, state.folders) {
+        val byKey = state.apps.associateBy { it.key }
+        state.apps + state.folders.map { folder ->
+            AppEntry(
+                key = Folder.keyOf(folder.id),
+                label = folder.name,
+                packageName = "",
+                componentName = ComponentName("folder", folder.id),
+                isFolder = true,
+                folderMembers = folder.memberKeys.mapNotNull { byKey[it] },
+            )
+        }
+    }
     val hiddenApps = remember(state.apps, state.hiddenKeys) {
         state.apps.filter { it.key in state.hiddenKeys }
     }
@@ -210,9 +241,17 @@ fun LauncherApp(
             LocalBadgeCounts provides BadgeCounts.counts,
             LocalMoveHome provides onMoveHome,
             LocalPalette provides palette,
+            LocalIconShape provides state.settings.iconShape,
         ) {
             Box(Modifier.fillMaxSize()) {
                 when {
+                    // The welcome flow comes first, until it is done.
+                    !state.settings.onboardingDone -> OnboardingScreen(
+                        apps = state.apps,
+                        onSetDefault = onSetDefault,
+                        onFinish = onFinishOnboarding,
+                    )
+
                     state.loadFailed -> LoadFailedScreen(
                         onRetry = onRetryLoad,
                         onReset = onResetLauncher,
@@ -330,10 +369,10 @@ fun LauncherApp(
                 // Search and diagnostics sit on top of the home screen.
                 if (searchOpen) {
                     SearchOverlay(
-                        apps = state.apps,
+                        apps = searchEntries,
                         onLaunch = { entry ->
                             searchOpen = false
-                            onLaunch(entry)
+                            launch(entry)
                         },
                         onClose = { searchOpen = false },
                     )
@@ -356,7 +395,10 @@ fun LauncherApp(
                     isPinned = selectedApp.key in state.pinnedKeys,
                     isHidden = selectedApp.key in state.hiddenKeys,
                     folders = state.folders,
-                    shortcuts = state.shortcuts,
+                    shortcuts = onSelectedShortcuts(
+                        selectedApp.packageName,
+                        state.shortcuts,
+                    ),
                     onLaunchShortcut = {
                         onLaunchShortcut(it)
                         selectedKey = null
@@ -364,6 +406,18 @@ fun LauncherApp(
                     onPinShortcut = {
                         onPinShortcut(it)
                         selectedKey = null
+                    },
+                    onAddPair = {
+                        pairOpen = true
+                        selectedKey = null
+                    },
+                    onEditActions = if (state.shortcuts.isNotEmpty()) {
+                        {
+                            shortcutEditorOpen = true
+                            selectedKey = null
+                        }
+                    } else {
+                        null
                     },
                     notificationPreview = NotificationPreviews.forPackage(selectedApp.packageName),
                     onDismiss = { selectedKey = null },
@@ -452,12 +506,42 @@ fun LauncherApp(
         )
     }
 
+    if (pairOpen && selectedApp != null) {
+        PairDialog(
+            app = selectedApp,
+            shortcuts = state.shortcuts,
+            onDismiss = { pairOpen = false },
+            onCreate = { label, target ->
+                onCreatePair(label, selectedApp.packageName, target)
+                pairOpen = false
+            },
+        )
+    }
+
+    if (shortcutEditorOpen && selectedApp != null) {
+        ShortcutEditorDialog(
+            shortcuts = state.shortcuts,
+            selected = onShortcutSelectionForEditor(
+                selectedApp.packageName,
+                state.shortcuts,
+            ),
+            onDismiss = { shortcutEditorOpen = false },
+            onSave = { ids ->
+                onSaveShortcutSelection(selectedApp.packageName, ids)
+                shortcutEditorOpen = false
+            },
+        )
+    }
+
     BackHandler(
         enabled = selectedKey != null || settingsOpen || openFolderId != null ||
-            searchOpen || diagnosticsOpen || customShortcutOpen,
+            searchOpen || diagnosticsOpen || customShortcutOpen || pairOpen ||
+            shortcutEditorOpen,
     ) {
         when {
             selectedKey != null -> selectedKey = null
+            pairOpen -> pairOpen = false
+            shortcutEditorOpen -> shortcutEditorOpen = false
             customShortcutOpen -> customShortcutOpen = false
             searchOpen -> searchOpen = false
             diagnosticsOpen -> diagnosticsOpen = false

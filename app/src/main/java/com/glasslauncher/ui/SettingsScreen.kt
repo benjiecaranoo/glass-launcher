@@ -21,6 +21,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +38,7 @@ import com.glasslauncher.R
 import com.glasslauncher.RecentsAccessibilityService
 import com.glasslauncher.data.LauncherSettings
 import com.glasslauncher.model.AppEntry
+import com.glasslauncher.ui.theme.IconShape
 import com.glasslauncher.ui.theme.IconSize
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -277,6 +279,71 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 4.dp),
+            )
+            Text(
+                text = stringResource(R.string.settings_wallpaper_dim),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+                value = settings.wallpaperDim,
+                onValueChange = { value -> onUpdate { it.copy(wallpaperDim = value) } },
+                valueRange = 0f..0.8f,
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_wallpaper_blur),
+                checked = settings.wallpaperBlur,
+                onCheckedChange = { value -> onUpdate { it.copy(wallpaperBlur = value) } },
+            )
+            Text(
+                text = stringResource(R.string.settings_icon_shape),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    IconShape.SQUIRCLE,
+                    IconShape.CIRCLE,
+                    IconShape.ROUNDED,
+                ).forEach { shape ->
+                    FilterChip(
+                        selected = settings.iconShape == shape,
+                        onClick = { onUpdate { it.copy(iconShape = shape) } },
+                        label = {
+                            Text(
+                                stringResource(
+                                    when (shape) {
+                                        IconShape.SQUIRCLE -> R.string.settings_shape_squircle
+                                        IconShape.CIRCLE -> R.string.settings_shape_circle
+                                        IconShape.ROUNDED -> R.string.settings_shape_rounded
+                                    }
+                                )
+                            )
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.settings_grid_spacing),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Slider(
+                value = settings.gridSpacing.toFloat(),
+                onValueChange = { value -> onUpdate { it.copy(gridSpacing = value.toInt()) } },
+                valueRange = 0f..16f,
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_dock_magnification),
+                checked = settings.dockMagnification,
+                onCheckedChange = { value -> onUpdate { it.copy(dockMagnification = value) } },
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_clock_home),
+                checked = settings.showClockHome,
+                onCheckedChange = { value -> onUpdate { it.copy(showClockHome = value) } },
             )
             Text(
                 text = stringResource(R.string.settings_backup_hint),

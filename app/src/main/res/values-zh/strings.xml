@@ -164,4 +164,26 @@
     <string name="settings_reduce_motion">减少动态效果</string>
     <string name="settings_reduce_motion_hint">关闭图标抖动、程序坞放大和页面移动动画。</string>
     <string name="library_recents">最近使用</string>
+    <string name="onboarding_title">欢迎</string>
+    <string name="onboarding_welcome">像你熟悉的那样的主屏幕。把它设成手机的默认启动器，之后按主页键就会回到这里。</string>
+    <string name="onboarding_pick">挑选你想放在主屏幕上的应用，之后随时可以更改。</string>
+    <string name="onboarding_set_default">设为默认启动器</string>
+    <string name="onboarding_next">下一步</string>
+    <string name="onboarding_done">开始使用</string>
+    <string name="action_add_icon">添加第二个图标</string>
+    <string name="pair_mode_app">应用本身</string>
+    <string name="pair_mode_shortcut">快捷操作</string>
+    <string name="pair_mode_website">网页</string>
+    <string name="pair_created">第二个图标已添加到主屏幕</string>
+    <string name="action_edit_actions">编辑快捷操作</string>
+    <string name="settings_wallpaper_dim">调暗壁纸</string>
+    <string name="settings_wallpaper_blur">模糊壁纸</string>
+    <string name="settings_icon_shape">图标形状</string>
+    <string name="settings_shape_squircle">圆角方块</string>
+    <string name="settings_shape_circle">圆形</string>
+    <string name="settings_shape_rounded">柔和圆角</string>
+    <string name="settings_grid_spacing">图标之间的间距</string>
+    <string name="settings_dock_magnification">放大程序坞图标</string>
+    <string name="settings_clock_home">在主屏幕显示大时钟</string>
+    <string name="library_scrubber">跳到字母</string>
 </resources>

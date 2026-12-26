@@ -29,6 +29,8 @@ data class AppEntry(
     val shortcutId: String? = null,
     /** Set when the entry stands for a quick action the user made. */
     val customShortcutId: String? = null,
+    /** Set when the entry stands for a second icon of an app. */
+    val pairId: String? = null,
 ) {
     val searchKey: String get() = label.lowercase()
 
@@ -42,11 +44,18 @@ data class AppEntry(
         /** The key of a quick action the user made. */
         const val CUSTOM_PREFIX = "custom:"
 
+        /** The key of a second icon of an app. */
+        const val PAIR_PREFIX = "pair:"
+
         fun isGapKey(key: String): Boolean = key.startsWith(GAP_PREFIX)
 
         fun isShortcutKey(key: String): Boolean = key.startsWith(SHORTCUT_PREFIX)
 
         fun isCustomKey(key: String): Boolean = key.startsWith(CUSTOM_PREFIX)
+
+        fun isPairKey(key: String): Boolean = key.startsWith(PAIR_PREFIX)
+
+        fun pairKey(id: String): String = PAIR_PREFIX + id
 
         fun customKey(id: String): String = CUSTOM_PREFIX + id
 

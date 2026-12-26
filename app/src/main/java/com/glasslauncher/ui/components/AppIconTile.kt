@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -44,6 +45,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glasslauncher.model.AppEntry
+import com.glasslauncher.ui.theme.IconShape
+import com.glasslauncher.ui.theme.LocalIconShape
 
 /** Injected by [com.glasslauncher.ui.LauncherApp] so tiles can load icons lazily. */
 val LocalIconLoader = staticCompositionLocalOf<suspend (AppEntry) -> ImageBitmap?> { { _ -> null } }
@@ -70,6 +73,14 @@ fun rememberAppIcon(entry: AppEntry): ImageBitmap? {
 /** iOS corner geometry: roughly a third of the icon width. */
 val SquircleShape = RoundedCornerShape(percent = 24)
 
+/** The shape an icon is drawn with. The user can pick one in the settings. */
+@Composable
+fun iconShapeFor(shape: IconShape = LocalIconShape.current): Shape = when (shape) {
+    IconShape.SQUIRCLE -> RoundedCornerShape(percent = 24)
+    IconShape.CIRCLE -> CircleShape
+    IconShape.ROUNDED -> RoundedCornerShape(16.dp)
+}
+
 /** iOS label style: white, medium weight, soft shadow so it survives any wallpaper. */
 val iosLabelStyle = TextStyle(
     fontSize = 12.sp,
@@ -92,24 +103,25 @@ fun AppTileBody(
     pinned: Boolean = false,
 ) {
     val icon = rememberAppIcon(entry)
+    val iconShape = iconShapeFor()
     Column(
         modifier = modifier.padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(modifier = Modifier.size(iconSize), contentAlignment = Alignment.Center) {
             if (entry.isFolder) {
-                FolderIcon(entry = entry, size = iconSize)
+                FolderIcon(entry = entry, size = iconSize, shape = iconShape)
             } else if (icon != null) {
                 Image(
                     bitmap = icon,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize().clip(SquircleShape),
+                    modifier = Modifier.fillMaxSize().clip(iconShape),
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(SquircleShape)
+                        .clip(iconShape)
                         .background(placeholderColor)
                 )
             }
@@ -151,12 +163,12 @@ fun AppTileBody(
  * way iOS draws a folder.
  */
 @Composable
-private fun FolderIcon(entry: AppEntry, size: Dp) {
+private fun FolderIcon(entry: AppEntry, size: Dp, shape: Shape) {
     val members = entry.folderMembers.take(9)
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(percent = 24))
+            .clip(shape)
             .background(Color.White.copy(alpha = 0.20f)),
     ) {
         Column(

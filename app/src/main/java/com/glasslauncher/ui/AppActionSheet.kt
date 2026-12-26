@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -77,6 +78,10 @@ fun AppActionSheet(
     onLaunchShortcut: (AppShortcut) -> Unit = {},
     /** Puts a quick action on the home screen. */
     onPinShortcut: (AppShortcut) -> Unit = {},
+    /** Makes a second icon of the app. */
+    onAddPair: (() -> Unit)? = null,
+    /** Picks which quick actions are shown. */
+    onEditActions: (() -> Unit)? = null,
     /** The newest notification of this app, when there is one. */
     notificationPreview: Pair<String, String>? = null,
 ) {
@@ -174,6 +179,11 @@ fun AppActionSheet(
                         onClick = { onPinShortcut(shortcut) },
                     )
                 }
+                ActionRow(
+                    icon = Icons.Default.Edit,
+                    label = stringResource(R.string.action_edit_actions),
+                    onClick = { onEditActions?.invoke() },
+                )
                 HorizontalDivider()
             }
 
@@ -183,6 +193,11 @@ fun AppActionSheet(
                     if (isPinned) R.string.action_remove_home else R.string.action_add_home
                 ),
                 onClick = onTogglePin,
+            )
+            ActionRow(
+                icon = Icons.Default.Add,
+                label = stringResource(R.string.action_add_icon),
+                onClick = { onAddPair?.invoke() },
             )
             ActionRow(
                 icon = Icons.Default.Lock,
