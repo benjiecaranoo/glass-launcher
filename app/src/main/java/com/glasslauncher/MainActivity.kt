@@ -1,12 +1,14 @@
 package com.glasslauncher
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -29,6 +31,21 @@ class MainActivity : ComponentActivity() {
      */
     private val resetSignal = mutableIntStateOf(0)
     private var wasStopped = false
+
+    /** The picture the user picks as the background of the home screen. */
+    private val pickWallpaper = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri -> uri?.let { viewModel.setWallpaper(it) } }
+
+    /** Saves the home screen to a file the user chooses. */
+    private val exportLayout = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri -> uri?.let { writeLayout(it) } }
+
+    /** Reads a home screen back from a file the user chooses. */
+    private val importLayout = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { readLayout(it) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,6 +98,19 @@ class MainActivity : ComponentActivity() {
                 onMoveInFolder = { folderId, key, direction ->
                     viewModel.moveInFolder(folderId, key, direction)
                 },
+                onPinShortcut = viewModel::pinShortcut,
+                onLeaveSpace = viewModel::leaveSpace,
+                onRemoveMany = viewModel::removeManyFromHome,
+                onMoveManyToFolder = viewModel::moveManyToFolder,
+                onTidyHome = viewModel::tidyHome,
+                onPickWallpaper = { pickWallpaper.launch(
+                    androidx.activity.result.PickVisualMediaRequest(
+                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                    )
+                ) },
+                onClearWallpaper = viewModel::clearWallpaper,
+                onExportLayout = { exportLayout.launch("glass-launcher-layout.txt") },
+                onImportLayout = { importLayout.launch(arrayOf("text/plain")) },
             )
         }
     }
@@ -152,6 +182,26 @@ class MainActivity : ComponentActivity() {
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+    }
+
+    /** Writes the home screen into the file the user chose. */
+    private fun writeLayout(target: Uri) {
+        val json = viewModel.exportLayout()
+        runCatching {
+            contentResolver.openOutputStream(target)?.use { stream ->
+                stream.write(json.toByteArray(Charsets.UTF_8))
+            }
+        }
+    }
+
+    /** Reads a home screen back from the file the user chose. */
+    private fun readLayout(source: Uri) {
+        val json = runCatching {
+            contentResolver.openInputStream(source)?.use { stream ->
+                stream.readBytes().toString(Charsets.UTF_8)
+            }
+        }.getOrNull()
+        if (json != null) viewModel.importLayout(json)
     }
 
     private fun openHomeSettings() {

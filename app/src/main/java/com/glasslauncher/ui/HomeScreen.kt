@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -38,10 +39,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.animation.core.LinearEasing
@@ -70,9 +73,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -87,8 +93,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import android.graphics.BitmapFactory
 import com.glasslauncher.R
 import com.glasslauncher.data.AppShortcut
+import com.glasslauncher.data.Folder
 import com.glasslauncher.model.AppEntry
 import com.glasslauncher.ui.PageSlots
 import com.glasslauncher.ui.components.AppIconTile
@@ -101,8 +109,11 @@ import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /** Live reshuffles are throttled so a fast drag never rebuilds the grid every frame. */
 private const val REFLOW_INTERVAL_MS = 90L
@@ -159,6 +170,12 @@ fun IosHome(
     onToggleHidden: (AppEntry) -> Unit = {},
     /** The quick actions of every app that was opened already. */
     shortcutCache: Map<String, List<AppShortcut>> = emptyMap(),
+    /** Takes an app off the home screen but leaves the empty cell behind. */
+    onLeaveSpace: (AppEntry) -> Unit = {},
+    /** Takes several apps off the home screen at once. */
+    onRemoveMany: (Set<String>) -> Unit = {},
+    /** Puts several apps into a folder at once. */
+    onMoveManyToFolder: (String, List<AppEntry>) -> Unit = { _, _ -> },
 ) {
     val palette = LocalPalette.current
     val pinned = state.pinned
@@ -193,6 +210,10 @@ fun IosHome(
 
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var dockHoverSlot by remember { mutableStateOf<Int?>(null) }
+    // Edit mode: several icons can be picked at the same time.
+    var selectedKeys by remember { mutableStateOf(emptySet<String>()) }
+    var showFolderPicker by remember { mutableStateOf(false) }
+    val selectedEntries = pinned.filter { it.key in selectedKeys }
     var screenWidthPx by remember { mutableFloatStateOf(0f) }
     val edgeZonePx = with(LocalDensity.current) { EDGE_ZONE_DP.toPx() }
 
@@ -232,6 +253,34 @@ fun IosHome(
                 .fillMaxSize()
                 .background(palette.scrim)
         )
+
+        // The picture the user picked as the background.
+        val wallpaperPath = state.settings.wallpaperPath
+        if (wallpaperPath != null) {
+            val maxPx = with(LocalDensity.current) {
+                LocalConfiguration.current.screenWidthDp.dp.roundToPx()
+            }
+            var wallpaperImage by remember(wallpaperPath) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(wallpaperPath) {
+                wallpaperImage = withContext(Dispatchers.IO) {
+                    decodeWallpaper(wallpaperPath, maxPx)
+                }
+            }
+            wallpaperImage?.let { picture ->
+                Image(
+                    bitmap = picture,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+                // A veil over the picture, so the labels stay readable.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.32f))
+                )
+            }
+        }
 
         HorizontalPager(
             state = pagerState,
@@ -281,6 +330,15 @@ fun IosHome(
                     editing = editing,
                     onEditModeChange = onEditModeChange,
                     onRemoveFromHome = onRemoveFromHome,
+                    onLeaveSpace = onLeaveSpace,
+                    selectedKeys = selectedKeys,
+                    onToggleSelect = { entry ->
+                        selectedKeys = if (entry.key in selectedKeys) {
+                            selectedKeys - entry.key
+                        } else {
+                            selectedKeys + entry.key
+                        }
+                    },
                     onOpenHomeSettings = onOpenHomeSettings,
                     isLoading = state.isLoading,
                     showDefaultButton = !state.isDefaultLauncher,
@@ -376,6 +434,18 @@ fun IosHome(
                 },
             )
             Spacer(Modifier.height(10.dp))
+            if (editing && selectedKeys.isNotEmpty()) {
+                SelectionBar(
+                    count = selectedKeys.size,
+                    onMoveToFolder = { showFolderPicker = true },
+                    onRemove = {
+                        onRemoveMany(selectedKeys)
+                        selectedKeys = emptySet()
+                    },
+                    onDone = { selectedKeys = emptySet() },
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             if (pagerState.currentPage != appLibraryPage && !compact) {
                 SearchPill(onClick = onOpenSearch)
                 Spacer(Modifier.height(12.dp))
@@ -392,7 +462,112 @@ fun IosHome(
             )
         }
     }
+
+    if (showFolderPicker) {
+        FolderPickerDialog(
+            folders = state.folders,
+            onDismiss = { showFolderPicker = false },
+            onPick = { folderId ->
+                onMoveManyToFolder(folderId, selectedEntries)
+                selectedKeys = emptySet()
+                showFolderPicker = false
+            },
+        )
+    }
 }
+
+/**
+ * The bar that appears when several icons are picked in edit mode.
+ */
+@Composable
+private fun SelectionBar(
+    count: Int,
+    onMoveToFolder: () -> Unit,
+    onRemove: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(palette.glass)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = count.toString(),
+            color = palette.onWallpaper,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onMoveToFolder) {
+            Text(
+                text = stringResource(R.string.action_move_to_folder_choice),
+                color = palette.onWallpaper,
+            )
+        }
+        TextButton(onClick = onRemove) {
+            Text(
+                text = stringResource(R.string.action_remove_selected),
+                color = palette.onWallpaper,
+            )
+        }
+        TextButton(onClick = onDone) {
+            Text(
+                text = stringResource(R.string.action_done),
+                color = palette.onWallpaper,
+            )
+        }
+    }
+}
+
+/** Asks which folder the picked icons should go into. */
+@Composable
+private fun FolderPickerDialog(
+    folders: List<Folder>,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.action_move_to_folder_choice)) },
+        text = {
+            Column {
+                if (folders.isEmpty()) {
+                    Text(stringResource(R.string.folder_empty))
+                }
+                folders.forEach { folder ->
+                    TextButton(
+                        onClick = { onPick(folder.id) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(folder.name, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.back)) }
+        },
+    )
+}
+
+/** Reads the picture the user picked as the background, small enough to be quick. */
+private fun decodeWallpaper(path: String, maxPx: Int): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0) return@runCatching null
+    var sample = 1
+    while (bounds.outWidth / sample > maxPx || bounds.outHeight / sample > maxPx) {
+        sample *= 2
+    }
+    val bitmap = BitmapFactory.decodeFile(
+        path,
+        BitmapFactory.Options().apply { inSampleSize = sample },
+    ) ?: return@runCatching null
+    bitmap.asImageBitmap()
+}.getOrNull()
 
 @Composable
 private fun HomePage(
@@ -417,6 +592,9 @@ private fun HomePage(
     editing: Boolean,
     onEditModeChange: (Boolean) -> Unit,
     onRemoveFromHome: (AppEntry) -> Unit,
+    onLeaveSpace: (AppEntry) -> Unit,
+    selectedKeys: Set<String>,
+    onToggleSelect: (AppEntry) -> Unit,
     onOpenHomeSettings: () -> Unit,
     isLoading: Boolean,
     showDefaultButton: Boolean,
@@ -462,6 +640,9 @@ private fun HomePage(
                 editing = editing,
                 onEditModeChange = onEditModeChange,
                 onRemoveFromHome = onRemoveFromHome,
+                onLeaveSpace = onLeaveSpace,
+                selectedKeys = selectedKeys,
+                onToggleSelect = onToggleSelect,
             )
         }
     }
@@ -493,6 +674,9 @@ private fun PageGrid(
     editing: Boolean,
     onEditModeChange: (Boolean) -> Unit,
     onRemoveFromHome: (AppEntry) -> Unit,
+    onLeaveSpace: (AppEntry) -> Unit,
+    selectedKeys: Set<String>,
+    onToggleSelect: (AppEntry) -> Unit,
 ) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
@@ -547,6 +731,19 @@ private fun PageGrid(
                             .zIndex(if (isDragging) 1f else 0f),
                         contentAlignment = Alignment.TopCenter,
                     ) {
+                        if (entry.key in selectedKeys) {
+                            // The icon is picked, so it gets a light behind it.
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .padding(2.dp)
+                                    .clip(RoundedCornerShape(percent = 24))
+                                    .background(palette.pill)
+                            )
+                        }
+                        if (entry.isGap) {
+                            // An empty cell the user left behind.
+                        } else {
                         if (entry.key == hoverFolderKey) {
                             // The folder under the finger lights up, so it is clear
                             // where the icon will land.
@@ -569,7 +766,9 @@ private fun PageGrid(
                             iconSize = iconSize,
                             showLabel = showLabels,
                             allowMove = true,
-                            onClick = { onLaunch(entry) },
+                            onClick = {
+                                if (editing) onToggleSelect(entry) else onLaunch(entry)
+                            },
                             onLongPress = { onAppLongPress(entry) },
                             onDragStart = { origin ->
                                 draggingKey = entry.key
@@ -645,7 +844,16 @@ private fun PageGrid(
                                         val columnShift = (target % columns) - fromColumn
                                         val rowShift = (target / columns) - fromRow
                                         order = order.toMutableList().apply {
-                                            add(target, removeAt(from))
+                                            // Dropping an icon on an empty cell swaps
+                                            // them, so the hole moves to where the icon
+                                            // came from, the way it works on iOS.
+                                            if (this[target].isGap) {
+                                                val hole = this[target]
+                                                this[target] = this[from]
+                                                this[from] = hole
+                                            } else {
+                                                add(target, removeAt(from))
+                                            }
                                         }
                                         offset -= Offset(
                                             columnShift * cellWidth,
@@ -732,7 +940,7 @@ private fun PageGrid(
                         )
                         if (editing) {
                             // The little minus button that takes the app off the home
-                            // screen, like iOS.
+                            // screen and leaves the empty cell behind, like iOS.
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
@@ -740,7 +948,7 @@ private fun PageGrid(
                                     .size(22.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFF3C3C43))
-                                    .clickable { onRemoveFromHome(entry) },
+                                    .clickable { onLeaveSpace(entry) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -750,6 +958,7 @@ private fun PageGrid(
                                     fontWeight = FontWeight.Medium,
                                 )
                             }
+                        }
                         }
                         }
                     }

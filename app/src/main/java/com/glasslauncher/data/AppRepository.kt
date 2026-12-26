@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -27,6 +28,10 @@ import kotlinx.coroutines.withContext
 class AppRepository(private val context: Context) {
 
     private val packageManager: PackageManager = context.packageManager
+    private val settings = SettingsStore(context)
+
+    /** The intents of the quick actions that were read, so they can be started. */
+    private val shortcutIntents = mutableMapOf<String, Intent>()
 
     /**
      * Icon decoding is CPU heavy, so every decode (tile or prewarm) shares this small
@@ -98,10 +103,16 @@ class AppRepository(private val context: Context) {
      */
     suspend fun loadIcon(entry: AppEntry): ImageBitmap? = withContext(decodeDispatcher) {
         // A folder is not an app: it has no icon to look up.
-        if (entry.isFolder) return@withContext null
+        if (entry.isFolder || entry.isGap) return@withContext null
         iconCache[entry.key]?.let { return@withContext it }
+        // A pinned quick action wears the icon of the app it belongs to.
+        val themed = if (settings.load().useIconPack) {
+            themedDrawable(entry.packageName)
+        } else {
+            null
+        }
         // Double-checked: two tiles can race on the same app.
-        val drawable = runCatching {
+        val drawable = themed ?: runCatching {
             packageManager.getActivityIcon(entry.componentName)
         }.getOrNull() ?: return@withContext null
         val bitmap = drawable.toImageBitmap(iconSizePx)
@@ -133,12 +144,90 @@ class AppRepository(private val context: Context) {
                     longLabel = shortcut.longLabel?.toString().orEmpty(),
                     intent = shortcut.intent,
                     packageName = packageName,
-                )
+                ).also { loaded ->
+                    shortcut.intent?.let { shortcutIntents[shortcut.id] = it }
+                }
             }
             .filter { it.label.isNotEmpty() && it.intent != null }
     }
 
+    /**
+     * The icon pack that is installed, if there is one. The pack publishes its icons
+     * through a content provider, the way every icon pack on Android does.
+     */
+    suspend fun iconPackPackage(): String? = withContext(Dispatchers.IO) {
+        cachedIconPack?.let { return@withContext it }
+        val intent = Intent("org.adw.launcher.THEMES")
+        val pack = runCatching {
+            packageManager.queryIntentActivities(intent, 0)
+                .firstOrNull { it.activityInfo.packageName != context.packageName }
+                ?.activityInfo?.packageName
+        }.getOrNull()
+        cachedIconPack = pack ?: ""
+        pack
+    }
+
+    /**
+     * The icon the icon pack has for an app. Only an exact match is used, so a pack
+     * that names its icons differently simply leaves the real icon in place.
+     */
+    private suspend fun themedDrawable(targetPackage: String): Drawable? {
+        val pack = iconPackPackage() ?: return null
+        if (targetPackage.isEmpty()) return null
+        val authority = "$pack.provider"
+        val uri = Uri.parse("content://$authority/launcher Icons")
+        val cursor = runCatching {
+            context.contentResolver.query(uri, arrayOf("_id", "drawableName"), null, null, null)
+        }.getOrNull() ?: return null
+        cursor.use {
+            val idIndex = it.getColumnIndex("_id")
+            val nameIndex = it.getColumnIndex("drawableName")
+            if (idIndex < 0 || nameIndex < 0) return null
+            while (it.moveToNext()) {
+                val name = it.getString(nameIndex) ?: continue
+                if (name != targetPackage && name != "$targetPackage.png") continue
+                val iconId = it.getLong(idIndex)
+                return openPackIcon(authority, iconId)
+            }
+        }
+        return null
+    }
+
+    private fun openPackIcon(authority: String, iconId: Long): Drawable? = runCatching {
+        val stream = context.contentResolver.openInputStream(Uri.parse("content://$authority/$iconId"))
+            ?: return null
+        val bitmap = BitmapFactory.decodeStream(stream)
+        stream.close()
+        bitmap?.let { BitmapDrawable(context.resources, it) }
+    }.getOrNull()
+
+    /**
+     * The apps Android reports as games, used by the auto-tidy button.
+     */
+    suspend fun gamePackages(): Set<String> = withContext(Dispatchers.IO) {
+        val intent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .addCategory("android.intent.category.GAME")
+        runCatching {
+            packageManager.queryIntentActivities(intent, 0)
+                .map { it.activityInfo.packageName }
+                .toSet()
+        }.getOrDefault(emptySet())
+    }
+
     fun launch(entry: AppEntry) {
+        // A pinned quick action starts the shortcut, not the app.
+        if (entry.shortcutId != null) {
+            val shortcut = shortcutIntents[entry.shortcutId]
+            if (shortcut != null) {
+                runCatching {
+                    context.startActivity(
+                        Intent(shortcut).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+                return
+            }
+        }
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             component = entry.componentName
@@ -227,5 +316,9 @@ class AppRepository(private val context: Context) {
 
         /** The package receiver only has to exist once per process. */
         private var receiverRegistered = false
+
+        /** The icon pack that is installed, looked up once. */
+        @Volatile
+        private var cachedIconPack: String? = null
     }
 }

@@ -51,6 +51,11 @@ fun SettingsScreen(
     onOpenNotificationAccess: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onTidyHome: () -> Unit,
+    onPickWallpaper: () -> Unit,
+    onClearWallpaper: () -> Unit,
+    onExportLayout: () -> Unit,
+    onImportLayout: () -> Unit,
     onClose: () -> Unit,
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
@@ -213,6 +218,47 @@ fun SettingsScreen(
             }
             Text(
                 text = stringResource(R.string.settings_recents_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            SectionTitle(stringResource(R.string.settings_layout))
+            TextButton(onClick = onTidyHome) {
+                Text(stringResource(R.string.settings_tidy))
+            }
+            Text(
+                text = stringResource(R.string.settings_tidy_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            TextButton(onClick = onPickWallpaper) {
+                Text(stringResource(R.string.settings_wallpaper))
+            }
+            TextButton(onClick = onClearWallpaper) {
+                Text(stringResource(R.string.settings_wallpaper_clear))
+            }
+            SwitchRow(
+                label = stringResource(R.string.settings_icon_pack),
+                checked = settings.useIconPack,
+                onCheckedChange = { value -> onUpdate { it.copy(useIconPack = value) } },
+            )
+            Text(
+                text = stringResource(R.string.settings_icon_pack_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            TextButton(onClick = onExportLayout) {
+                Text(stringResource(R.string.settings_export))
+            }
+            TextButton(onClick = onImportLayout) {
+                Text(stringResource(R.string.settings_import))
+            }
+            Text(
+                text = stringResource(R.string.settings_backup_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 4.dp),

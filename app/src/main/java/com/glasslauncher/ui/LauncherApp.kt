@@ -1,5 +1,8 @@
 package com.glasslauncher.ui
 
+import android.app.WallpaperColors
+import android.app.WallpaperManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -18,6 +21,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -25,6 +29,8 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.dp
@@ -35,6 +41,7 @@ import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.BadgeCounts
 import com.glasslauncher.data.Folder
 import com.glasslauncher.data.LauncherSettings
+import com.glasslauncher.data.NotificationPreviews
 import com.glasslauncher.model.AppEntry
 import com.glasslauncher.model.MoveDirection
 import com.glasslauncher.ui.components.DragOverlay
@@ -44,6 +51,9 @@ import com.glasslauncher.ui.components.LocalIconCache
 import com.glasslauncher.ui.components.LocalIconLoader
 import com.glasslauncher.ui.components.LocalMoveHome
 import com.glasslauncher.ui.theme.GlassLauncherTheme
+import com.glasslauncher.ui.theme.LocalPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LauncherApp(
@@ -88,12 +98,63 @@ fun LauncherApp(
     onDeletePage: (Int, Int) -> Unit = { _, _ -> },
     /** Moves an app inside a folder. */
     onMoveInFolder: (String, String, MoveDirection) -> Unit = { _, _, _ -> },
+    /** Puts a quick action on the home screen. */
+    onPinShortcut: (AppShortcut) -> Unit = {},
+    /** Takes an app off the home screen but leaves the empty cell behind. */
+    onLeaveSpace: (AppEntry) -> Unit = {},
+    /** Takes several apps off the home screen at once. */
+    onRemoveMany: (Set<String>) -> Unit = {},
+    /** Puts several apps into a folder at once. */
+    onMoveManyToFolder: (String, List<AppEntry>) -> Unit = { _, _ -> },
+    /** Puts the apps of the home screen into folders. */
+    onTidyHome: () -> Unit = {},
+    /** Opens the gallery to pick a background picture. */
+    onPickWallpaper: () -> Unit = {},
+    /** Goes back to the wallpaper of the phone. */
+    onClearWallpaper: () -> Unit = {},
+    /** Saves the home screen to a file. */
+    onExportLayout: () -> Unit = {},
+    /** Reads the home screen back from a file. */
+    onImportLayout: () -> Unit = {},
 ) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // The wallpaper knows which colour reads well on it, so the labels follow it.
+    // That is what makes the launcher readable on a pale wallpaper without a switch.
+    val wallpaperColours = produceState<WallpaperColors?>(null, state.settings.wallpaperPath) {
+        value = withContext<WallpaperColors?>(Dispatchers.IO) {
+            if (state.settings.wallpaperPath != null) return@withContext null
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return@withContext null
+            runCatching {
+                WallpaperManager.getInstance(context)
+                    .getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+            }.getOrNull()
+        }
+    }
+    val basePalette = LocalPalette.current
+    val palette = if (state.settings.lightTheme) {
+        // The light theme has its own colours, so the wallpaper keeps out of it.
+        basePalette
+    } else {
+        wallpaperColours.value?.let { colours ->
+            // The platform says whether dark text reads well on this wallpaper.
+            val darkText = colours.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
+            val readable = if (darkText) Color(0xFF101317) else Color.White
+            // The colour of the wallpaper is mixed into the chrome, so the dock and
+            // the search pill belong to the picture behind them.
+            val tint = colours.secondaryColor?.let { Color(it.toArgb()) } ?: Color.White
+            basePalette.copy(
+                onWallpaper = readable,
+                onWallpaperMuted = readable.copy(alpha = 0.7f),
+                pill = lerp(Color.White, tint, 0.18f),
+                glass = lerp(Color.White, tint, 0.12f),
+            )
+        } ?: basePalette
+    }
     // iOS edit mode: the icons wobble and offer a button to take them off.
     var editing by rememberSaveable { mutableStateOf(false) }
     val dragOverlay = remember { DragOverlayState() }
@@ -144,6 +205,7 @@ fun LauncherApp(
             LocalIconCache provides iconCache,
             LocalBadgeCounts provides BadgeCounts.counts,
             LocalMoveHome provides onMoveHome,
+            LocalPalette provides palette,
         ) {
             Box(Modifier.fillMaxSize()) {
                 when {
@@ -178,6 +240,9 @@ fun LauncherApp(
                             onRemoveFromHome = { entry -> folderActions.removeFromHome(entry) },
                             onMovePage = onMovePage,
                             onDeletePage = onDeletePage,
+                            onLeaveSpace = onLeaveSpace,
+                            onRemoveMany = onRemoveMany,
+                            onMoveManyToFolder = onMoveManyToFolder,
                             onLoadShortcuts = onLoadShortcuts,
                             onLaunchShortcut = onLaunchShortcut,
                             onToggleHidden = onToggleHidden,
@@ -211,6 +276,11 @@ fun LauncherApp(
                                 onOpenNotificationAccess = onOpenNotificationAccess,
                                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                                 onOpenDiagnostics = { diagnosticsOpen = true },
+                                onTidyHome = onTidyHome,
+                                onPickWallpaper = onPickWallpaper,
+                                onClearWallpaper = onClearWallpaper,
+                                onExportLayout = onExportLayout,
+                                onImportLayout = onImportLayout,
                                 onClose = { settingsOpen = false },
                             )
                         }
@@ -286,6 +356,11 @@ fun LauncherApp(
                         onLaunchShortcut(it)
                         selectedKey = null
                     },
+                    onPinShortcut = {
+                        onPinShortcut(it)
+                        selectedKey = null
+                    },
+                    notificationPreview = NotificationPreviews.forPackage(selectedApp.packageName),
                     onDismiss = { selectedKey = null },
                     onTogglePin = {
                         onTogglePin(selectedApp)

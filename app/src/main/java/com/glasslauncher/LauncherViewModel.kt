@@ -3,7 +3,9 @@ package com.glasslauncher
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
+import java.io.File
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,9 +14,11 @@ import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.CrashTracker
 import com.glasslauncher.data.Folder
 import com.glasslauncher.data.FolderStore
+import com.glasslauncher.data.HomeCategories
 import com.glasslauncher.data.HomeFolders
 import com.glasslauncher.data.HomeOrdering
 import com.glasslauncher.data.HomePages
+import com.glasslauncher.data.LayoutBackup
 import com.glasslauncher.data.LabelStore
 import com.glasslauncher.data.LauncherSettings
 import com.glasslauncher.data.PinnedAppsStore
@@ -151,7 +155,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         apps: List<AppEntry>,
         folders: List<Folder>,
     ): List<AppEntry> = savedKeys.mapNotNull { key ->
-        if (Folder.isFolderKey(key)) {
+        if (AppEntry.isGapKey(key)) {
+            AppEntry(
+                key = key,
+                label = "",
+                packageName = "",
+                componentName = ComponentName("gap", key),
+                isGap = true,
+            )
+        } else if (AppEntry.isShortcutKey(key)) {
+            resolveShortcutEntry(key)
+        } else if (Folder.isFolderKey(key)) {
             val folder = folders.firstOrNull { it.id == Folder.idOf(key) }
             if (folder == null) return@mapNotNull null
             AppEntry(
@@ -175,6 +189,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      * as it was after the first install.
      */
     fun resetLauncher() {
+        captureUndo(R.string.undo_reset)
         pinnedStore.clear()
         settingsStore.clear()
         folderStore.clear()
@@ -358,6 +373,165 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             folders.map { if (it.id == folderId) it.copy(memberKeys = reordered) else it }
         )
         refresh()
+    }
+
+    /**
+     * A quick action that was pinned to the home screen. It wears the name of the
+     * shortcut and launches that shortcut, not the app.
+     */
+    private fun resolveShortcutEntry(key: String): AppEntry? {
+        val rest = key.removePrefix(AppEntry.SHORTCUT_PREFIX)
+        val separator = rest.indexOf(':')
+        if (separator < 0) return null
+        val packageName = rest.substring(0, separator)
+        val shortcutId = rest.substring(separator + 1)
+        val shortcut = _shortcutCache.value[packageName]
+            ?.firstOrNull { it.id == shortcutId } ?: return null
+        return AppEntry(
+            key = key,
+            label = shortcut.longLabel.ifBlank { shortcut.label },
+            packageName = packageName,
+            componentName = ComponentName(packageName, ""),
+            shortcutId = shortcutId,
+        )
+    }
+
+    /**
+     * Takes an app off the home screen but leaves the empty cell behind, the way iOS
+     * does it. Another icon can be dropped into the hole later.
+     */
+    fun leaveSpace(entry: AppEntry) {
+        val keys = _state.value.pinned.map { it.key }.toMutableList()
+        val index = keys.indexOf(entry.key)
+        if (index < 0) return
+        captureUndo(R.string.undo_removed_from_home)
+        keys[index] = AppEntry.gapKey("g" + System.currentTimeMillis())
+        pinnedStore.save(keys)
+        refresh()
+    }
+
+    /** Puts a quick action on the home screen as an icon of its own. */
+    fun pinShortcut(shortcut: AppShortcut) {
+        val key = AppEntry.shortcutKey(shortcut.packageName, shortcut.id)
+        val keys = _state.value.pinned.map { it.key }
+        if (keys.contains(key)) {
+            toast(R.string.already_on_home)
+            return
+        }
+        captureUndo(R.string.undo_pinned_shortcut)
+        pinnedStore.save(keys + key)
+        toast(R.string.shortcut_pinned)
+        refresh()
+    }
+
+    /**
+     * Puts the apps of the home screen into folders, by group: games, Google apps and
+     * photos. Nothing is lost, and the whole tidy up can be taken back.
+     */
+    fun tidyHome() {
+        viewModelScope.launch {
+        val pinned = _state.value.pinned
+        val games = repository.gamePackages()
+        val byCategory = pinned
+            .filter { !it.isFolder && !it.isGap }
+            .groupBy { HomeCategories.categoryOf(it.packageName, games) }
+        val folders = _state.value.folders.toMutableList()
+        val keys = pinned.map { it.key }.toMutableList()
+        val stamp = System.currentTimeMillis()
+        var created = 0
+        byCategory.forEach { (category, members) ->
+            val name = category ?: return@forEach
+            if (members.size < 2) return@forEach
+            val memberKeys = members.map { it.key }
+            val id = "f" + stamp + "_" + created++
+            folders.add(Folder(id = id, name = name, memberKeys = memberKeys))
+            val firstIndex = keys.indexOf(memberKeys.first())
+            if (firstIndex >= 0) {
+                keys.removeAll(memberKeys.toSet())
+                keys.add(firstIndex.coerceAtMost(keys.size), Folder.keyOf(id))
+            }
+        }
+        if (created == 0) {
+            toast(R.string.tidy_nothing)
+            return@launch
+        }
+        captureUndo(R.string.undo_tidied)
+        folderStore.save(folders)
+        pinnedStore.save(keys)
+        toast(R.string.tidied)
+        refresh()
+        }
+    }
+
+    /** Takes several apps off the home screen at once. */
+    fun removeManyFromHome(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        captureUndo(R.string.undo_removed_from_home)
+        pinnedStore.save(_state.value.pinned.map { it.key }.filter { it !in keys })
+        refresh()
+    }
+
+    /** Puts several apps into a folder at once. */
+    fun moveManyToFolder(folderId: String, apps: List<AppEntry>) {
+        if (apps.isEmpty()) return
+        val folder = _state.value.folders.firstOrNull { it.id == folderId } ?: return
+        captureUndo(R.string.undo_moved_to_folder)
+        val members = folder.memberKeys + apps.map { it.key }
+        folderStore.save(
+            _state.value.folders.map {
+                if (it.id == folderId) it.copy(memberKeys = members) else it
+            }
+        )
+        val removed = apps.map { it.key }.toSet()
+        pinnedStore.save(_state.value.pinned.map { it.key }.filter { it !in removed })
+        refresh()
+    }
+
+    /** The home screen as a text file, so it can be backed up or moved. */
+    fun exportLayout(): String = LayoutBackup.export(
+        pinnedKeys = _state.value.pinned.map { it.key },
+        folders = _state.value.folders,
+        labels = labelStore.load(),
+        hiddenKeys = _state.value.hiddenKeys,
+    )
+
+    /** Puts a backup file back on the home screen. */
+    fun importLayout(json: String) {
+        val backup = LayoutBackup.import(json)
+        if (backup == null) {
+            toast(R.string.backup_failed)
+            return
+        }
+        captureUndo(R.string.undo_imported)
+        pinnedStore.save(backup.pinnedKeys)
+        folderStore.save(backup.folders)
+        labelStore.save(backup.labels)
+        settingsStore.saveHidden(backup.hiddenKeys.toSet())
+        toast(R.string.backup_restored)
+        refresh()
+    }
+
+    /** Copies the picked picture into the launcher and uses it as the background. */
+    fun setWallpaper(uri: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val file = File(app.filesDir, "wallpaper.jpg")
+            val copied = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+            }.isSuccess
+            if (!copied) {
+                toast(R.string.wallpaper_failed)
+                return@launch
+            }
+            updateSettings { it.copy(wallpaperPath = file.absolutePath) }
+        }
+    }
+
+    /** Goes back to the wallpaper of the phone. */
+    fun clearWallpaper() {
+        updateSettings { it.copy(wallpaperPath = null) }
     }
 
     private fun cleanName(name: String): String =
