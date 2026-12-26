@@ -3,6 +3,8 @@ package com.glasslauncher
 import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.Folder
 import com.glasslauncher.data.LauncherSettings
+import com.glasslauncher.data.LayoutSnapshots
+import com.glasslauncher.data.ReleaseInfo
 import com.glasslauncher.model.AppEntry
 
 data class LauncherUiState(
@@ -30,4 +32,14 @@ data class LauncherUiState(
     val recentKeys: List<String> = emptyList(),
     /** The group every app belongs to in the app library. */
     val libraryCategories: Map<String, String> = emptyMap(),
+    /** The apps that fit the hour of the day. */
+    val suggestedApps: List<AppEntry> = emptyList(),
+    /** The apps that are opened the most. */
+    val mostUsedApps: List<AppEntry> = emptyList(),
+    /** The home screens that were saved automatically. */
+    val snapshots: List<LayoutSnapshots.Snapshot> = emptyList(),
+    /** A newer version of the launcher, when one was found. */
+    val availableUpdate: ReleaseInfo? = null,
+    /** The version of the launcher that is running. */
+    val appVersion: String = "",
 )

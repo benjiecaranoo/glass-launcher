@@ -59,6 +59,14 @@ fun SettingsScreen(
     onExportLayout: () -> Unit,
     onImportLayout: () -> Unit,
     onNewShortcut: () -> Unit = {},
+    /** Saves the home screen right now. */
+    onSaveSnapshot: () -> Unit = {},
+    /** Lets the user pick a saved home screen. */
+    onRestoreSnapshot: () -> Unit = {},
+    /** Sends a report of what went wrong. */
+    onShareBugReport: () -> Unit = {},
+    /** Looks for a newer version of the launcher. */
+    onCheckForUpdates: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
@@ -351,6 +359,64 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 4.dp),
             )
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            SectionTitle(stringResource(R.string.settings_touch))
+            Text(
+                text = stringResource(R.string.settings_touch_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_haptics),
+                checked = settings.haptics,
+                onCheckedChange = { value -> onUpdate { it.copy(haptics = value) } },
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_left_handed),
+                checked = settings.dockOnRight,
+                onCheckedChange = { value -> onUpdate { it.copy(dockOnRight = value) } },
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_one_handed),
+                checked = settings.oneHanded,
+                onCheckedChange = { value -> onUpdate { it.copy(oneHanded = value) } },
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_auto_theme),
+                checked = settings.autoTheme,
+                onCheckedChange = { value -> onUpdate { it.copy(autoTheme = value) } },
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_smart_row),
+                checked = settings.smartRow,
+                onCheckedChange = { value -> onUpdate { it.copy(smartRow = value) } },
+            )
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            SectionTitle(stringResource(R.string.settings_safety))
+            Text(
+                text = stringResource(R.string.settings_safety_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            TextButton(onClick = onSaveSnapshot) {
+                Text(stringResource(R.string.settings_backup_now))
+            }
+            TextButton(onClick = onRestoreSnapshot) {
+                Text(stringResource(R.string.settings_restore_layout))
+            }
+            TextButton(onClick = onShareBugReport) {
+                Text(stringResource(R.string.settings_bug_report))
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            SectionTitle(stringResource(R.string.settings_updates))
+            TextButton(onClick = onCheckForUpdates) {
+                Text(stringResource(R.string.settings_check_updates))
+            }
 
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             SectionTitle(stringResource(R.string.settings_reset_launcher))

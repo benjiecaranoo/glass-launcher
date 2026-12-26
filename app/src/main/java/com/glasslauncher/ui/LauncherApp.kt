@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.dp
 import com.glasslauncher.LauncherUiState
@@ -40,11 +41,13 @@ import com.glasslauncher.R
 import android.content.ComponentName
 import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.BadgeCounts
+import com.glasslauncher.data.Changelog
 import com.glasslauncher.data.CustomShortcut
 import com.glasslauncher.data.AppPair
 import com.glasslauncher.data.Folder
 import com.glasslauncher.data.LauncherSettings
 import com.glasslauncher.data.NotificationPreviews
+import com.glasslauncher.data.ThemeSchedule
 import com.glasslauncher.model.AppEntry
 import com.glasslauncher.model.MoveDirection
 import com.glasslauncher.ui.components.DragOverlay
@@ -57,6 +60,7 @@ import com.glasslauncher.ui.theme.GlassLauncherTheme
 import com.glasslauncher.ui.theme.LocalIconShape
 import com.glasslauncher.ui.theme.LocalPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -134,12 +138,43 @@ fun LauncherApp(
     onFinishOnboarding: (Set<String>) -> Unit = {},
     /** Sends the user to the page where the default launcher is set. */
     onSetDefault: () -> Unit = {},
+    /** Saves the home screen right now. */
+    onSaveSnapshot: () -> Unit = {},
+    /** Lets the user pick a saved home screen. */
+    onRestoreSnapshot: () -> Unit = {},
+    /** Sends a report of what went wrong. */
+    onShareBugReport: () -> Unit = {},
+    /** Looks for a newer version of the launcher. */
+    onCheckForUpdates: () -> Unit = {},
+    /** Opens the download of a new version. */
+    onOpenDownload: (String) -> Unit = {},
+    /** Remembers that the user has seen what is new. */
+    onMarkVersionSeen: () -> Unit = {},
+    /** Forgets the newer version of the launcher. */
+    onClearUpdate: () -> Unit = {},
+    /** Puts a saved home screen back. */
+    onPickSnapshot: (Long) -> Unit = {},
 ) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
     var customShortcutOpen by rememberSaveable { mutableStateOf(false) }
+    // The hour of the day, so the launcher can follow the light of the day.
+    val hour by produceState(initialValue = java.time.LocalTime.now().hour) {
+        while (true) {
+            value = java.time.LocalTime.now().hour
+            val now = java.time.LocalTime.now()
+            delay(60_000L - (now.second * 1_000L + now.nano / 1_000_000L))
+        }
+    }
+    val isLightTheme = state.settings.lightTheme ||
+        (state.settings.autoTheme && ThemeSchedule.isLightAt(hour))
+    // The headings of the rows of suggested apps.
+    val suggestionTitle = stringResource(R.string.settings_suggestions)
+    val mostUsedTitle = stringResource(R.string.settings_most_used)
     var pairOpen by rememberSaveable { mutableStateOf(false) }
+    var showSnapshots by rememberSaveable { mutableStateOf(false) }
+    var whatsNewShown by remember { mutableStateOf(false) }
     var shortcutEditorOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -234,7 +269,7 @@ fun LauncherApp(
         }
     }
 
-    GlassLauncherTheme(lightTheme = state.settings.lightTheme) {
+    GlassLauncherTheme(lightTheme = isLightTheme) {
         CompositionLocalProvider(
             LocalIconLoader provides iconLoader,
             LocalIconCache provides iconCache,
@@ -294,6 +329,13 @@ fun LauncherApp(
                             onOpenSearch = { searchOpen = true },
             onOpenSettings = { settingsOpen = true },
                             onOpenHomeSettings = onOpenHomeSettings,
+                            dockOnRight = state.settings.dockOnRight,
+                            oneHanded = state.settings.oneHanded,
+                            haptics = state.settings.haptics,
+                            suggestedApps = state.suggestedApps,
+                            mostUsedApps = state.mostUsedApps,
+                            suggestionTitle = suggestionTitle,
+                            mostUsedTitle = mostUsedTitle,
                         )
 
                         // Drawn above the home screen so a dragged icon floats over the grid
@@ -325,6 +367,10 @@ fun LauncherApp(
                                 onExportLayout = onExportLayout,
                                 onImportLayout = onImportLayout,
                                 onNewShortcut = { customShortcutOpen = true },
+                                onSaveSnapshot = onSaveSnapshot,
+                                onRestoreSnapshot = { showSnapshots = true },
+                                onShareBugReport = onShareBugReport,
+                                onCheckForUpdates = onCheckForUpdates,
                                 onClose = { settingsOpen = false },
                             )
                         }
@@ -494,6 +540,45 @@ fun LauncherApp(
                 },
             )
         }
+    }
+
+    // A newer version of the launcher is waiting to be downloaded.
+    state.availableUpdate?.let { release ->
+        UpdateDialog(
+            release = release,
+            onDownload = {
+                onOpenDownload(release.downloadUrl.ifEmpty { release.pageUrl })
+                onClearUpdate()
+            },
+            onDismiss = { onClearUpdate() },
+        )
+    }
+
+    // What changed in this version, shown once after an update.
+    val showWhatsNew = !whatsNewShown &&
+        state.appVersion.isNotEmpty() &&
+        state.settings.lastSeenVersion != state.appVersion
+    if (showWhatsNew) {
+        WhatsNewScreen(
+            version = state.appVersion,
+            notes = Changelog.notesFor(state.appVersion),
+            onClose = {
+                whatsNewShown = true
+                onMarkVersionSeen()
+            },
+        )
+    }
+
+    // The home screens that were saved automatically.
+    if (showSnapshots) {
+        SnapshotPickerDialog(
+            snapshots = state.snapshots,
+            onDismiss = { showSnapshots = false },
+            onPick = { timestamp ->
+                onPickSnapshot(timestamp)
+                showSnapshots = false
+            },
+        )
     }
 
     if (customShortcutOpen) {

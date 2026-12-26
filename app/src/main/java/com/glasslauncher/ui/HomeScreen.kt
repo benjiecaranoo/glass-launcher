@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -87,6 +88,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -182,6 +184,20 @@ fun IosHome(
     onRemoveMany: (Set<String>) -> Unit = {},
     /** Puts several apps into a folder at once. */
     onMoveManyToFolder: (String, List<AppEntry>) -> Unit = { _, _ -> },
+    /** The dock stands on the right, for left-handed use. */
+    dockOnRight: Boolean = false,
+    /** The icons move down, so they can be reached with one thumb. */
+    oneHanded: Boolean = false,
+    /** The icons buzz when they are picked up. */
+    haptics: Boolean = true,
+    /** The apps that fit the hour of the day. */
+    suggestedApps: List<AppEntry> = emptyList(),
+    /** The apps that are opened the most. */
+    mostUsedApps: List<AppEntry> = emptyList(),
+    /** The heading of the row of suggestions. */
+    suggestionTitle: String = "",
+    /** The heading of the row of most used apps. */
+    mostUsedTitle: String = "",
 ) {
     val palette = LocalPalette.current
     val pinned = state.pinned
@@ -313,7 +329,10 @@ fun IosHome(
 
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                // The dock on the right takes its own room.
+                .padding(end = if (dockOnRight) 86.dp else 0.dp),
             // Only the neighbouring pages stay composed normally. While an icon is in
             // the air its own page has to survive, so the pager keeps a few more alive.
             beyondViewportPageCount = if (dragOverlay.gridDragging) 3 else 1,
@@ -367,6 +386,8 @@ fun IosHome(
                     reduceMotion = reduceMotion,
                     showClock = state.settings.showClockHome,
                     spacing = state.settings.gridSpacing.dp,
+                    oneHanded = oneHanded,
+                    haptics = haptics,
                     selectedKeys = selectedKeys,
                     onToggleSelect = { entry ->
                         selectedKeys = if (entry.key in selectedKeys) {
@@ -394,6 +415,10 @@ fun IosHome(
                     shortcuts = shortcutCache,
                     recentKeys = state.recentKeys,
                     categories = state.libraryCategories,
+                    suggestedApps = suggestedApps,
+                    mostUsedApps = mostUsedApps,
+                    suggestionTitle = suggestionTitle,
+                    mostUsedTitle = mostUsedTitle,
                     onLaunch = onLaunch,
                     onAppLongPress = onAppLongPress,
                     onLoadShortcuts = onLoadShortcuts,
@@ -402,6 +427,19 @@ fun IosHome(
                     onRemoveFromHome = onRemoveFromHome,
                 )
             }
+        }
+
+        // The dock on the right of the screen, for left-handed use.
+        if (dockOnRight && pagerState.currentPage != appLibraryPage) {
+            DockColumn(
+                apps = state.dock,
+                iconSize = state.settings.iconSize.sizeDp.dp,
+                onBounds = { dockBounds = it },
+                onLaunch = onLaunch,
+                onAppLongPress = onAppLongPress,
+                haptics = haptics,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
         }
 
         // Edge hint: shows which way the drag will carry the icon. It is drawn in the
@@ -646,6 +684,10 @@ private fun HomePage(
     showClock: Boolean = false,
     /** The room between the icons. */
     spacing: Dp = 0.dp,
+    /** The icons move down, so they can be reached with one thumb. */
+    oneHanded: Boolean = false,
+    /** The icons buzz when they are picked up. */
+    haptics: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
@@ -656,7 +698,10 @@ private fun HomePage(
         modifier = modifier
             .fillMaxSize()
             .systemBarsPadding()
-            .padding(top = 12.dp, bottom = chromeHeight)
+            .padding(
+                top = if (oneHanded) 132.dp else 12.dp,
+                bottom = chromeHeight,
+            )
             .padding(horizontal = 14.dp),
     ) {
         if (showClock) {
@@ -696,6 +741,7 @@ private fun HomePage(
                 onToggleSelect = onToggleSelect,
                 reduceMotion = reduceMotion,
                 spacing = spacing,
+                haptics = haptics,
             )
         }
     }
@@ -733,8 +779,11 @@ private fun PageGrid(
     reduceMotion: Boolean,
     /** The room between the icons. */
     spacing: Dp = 0.dp,
+    /** The icons buzz when they are picked up. */
+    haptics: Boolean = true,
 ) {
     val palette = LocalPalette.current
+    val hapticsFeedback = LocalHapticFeedback.current
     val density = LocalDensity.current
     val rowSpacingPx = with(density) { (ROW_SPACING + spacing).toPx() }
     val dockExtraPx = with(density) { DOCK_DROP_EXTRA.toPx() }
@@ -826,13 +875,25 @@ private fun PageGrid(
                             onClick = {
                                 if (editing) onToggleSelect(entry) else onLaunch(entry)
                             },
-                            onLongPress = { onAppLongPress(entry) },
+                            onLongPress = {
+                                if (haptics) {
+                                    hapticsFeedback.performHapticFeedback(
+                                        HapticFeedbackType.LongPress
+                                    )
+                                }
+                                onAppLongPress(entry)
+                            },
                             onDragStart = { origin ->
                                 draggingKey = entry.key
                                 dragOffset = Offset.Zero
                                 hoverSlot = null
                                 lastReflow = 0L
                                 onDockHover(null)
+                                if (haptics) {
+                                    hapticsFeedback.performHapticFeedback(
+                                        HapticFeedbackType.TextHandleMove
+                                    )
+                                }
                                 dragOverlay.entry = entry
                                 dragOverlay.gridDragging = true
                                 dragOverlay.position =
@@ -1084,6 +1145,14 @@ private fun AppLibraryPage(
     shortcuts: Map<String, List<AppShortcut>>,
     recentKeys: List<String>,
     categories: Map<String, String>,
+    /** The apps that fit the hour of the day. */
+    suggestedApps: List<AppEntry> = emptyList(),
+    /** The apps that are opened the most. */
+    mostUsedApps: List<AppEntry> = emptyList(),
+    /** The heading of the row of suggestions. */
+    suggestionTitle: String = "",
+    /** The heading of the row of most used apps. */
+    mostUsedTitle: String = "",
     onLaunch: (AppEntry) -> Unit,
     onAppLongPress: (AppEntry) -> Unit,
     onLoadShortcuts: (String) -> Unit,
@@ -1188,6 +1257,28 @@ private fun AppLibraryPage(
                     ),
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 )
+            }
+            if (suggestedApps.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    SuggestionRow(
+                        entries = suggestedApps,
+                        title = suggestionTitle,
+                        onLaunch = onLaunch,
+                        onLongPress = onAppLongPress,
+                        iconSize = iconSize,
+                    )
+                }
+            }
+            if (mostUsedApps.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    SuggestionRow(
+                        entries = mostUsedApps,
+                        title = mostUsedTitle,
+                        onLaunch = onLaunch,
+                        onLongPress = onAppLongPress,
+                        iconSize = iconSize,
+                    )
+                }
             }
             if (recent.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -1498,6 +1589,48 @@ private fun SearchPill(onClick: () -> Unit) {
 }
 
 /** iOS-style dock: a translucent glass shelf with four icons and no labels. */
+/**
+ * The dock on the right of the screen, for left-handed use. The apps stand in a
+ * column instead of a row.
+ */
+@Composable
+private fun DockColumn(
+    apps: List<AppEntry>,
+    iconSize: Dp,
+    onBounds: (Rect) -> Unit,
+    onLaunch: (AppEntry) -> Unit,
+    onAppLongPress: (AppEntry) -> Unit,
+    haptics: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalPalette.current
+    val hapticsFeedback = LocalHapticFeedback.current
+    Column(
+        modifier = modifier
+            .width(86.dp)
+            .systemBarsPadding()
+            .padding(vertical = 12.dp, horizontal = 4.dp)
+            .onGloballyPositioned { onBounds(it.boundsInRoot()) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+    ) {
+        apps.forEach { entry ->
+            AppIconTile(
+                entry = entry,
+                onClick = { onLaunch(entry) },
+                onLongClick = {
+                    if (haptics) {
+                        hapticsFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    onAppLongPress(entry)
+                },
+                iconSize = iconSize,
+                showLabel = false,
+            )
+        }
+    }
+}
+
 @Composable
 private fun GlassDock(
     apps: List<AppEntry>,

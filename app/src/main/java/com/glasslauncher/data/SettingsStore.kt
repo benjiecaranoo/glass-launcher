@@ -32,6 +32,18 @@ data class LauncherSettings(
     val onboardingDone: Boolean = false,
     /** Whether a big clock sits on the home screen. */
     val showClockHome: Boolean = false,
+    /** Whether the icons buzz when they are picked up. */
+    val haptics: Boolean = true,
+    /** Whether the dock sits on the right, for left-handed use. */
+    val dockOnRight: Boolean = false,
+    /** Whether the icons move down, so they can be reached with one thumb. */
+    val oneHanded: Boolean = false,
+    /** Whether the launcher follows the light and dark of the day. */
+    val autoTheme: Boolean = false,
+    /** Whether the row of suggested apps is shown. */
+    val smartRow: Boolean = true,
+    /** The version that was running the last time the launcher was open. */
+    val lastSeenVersion: String = "",
 ) {
     /** Home pages scroll horizontally, so pins are effectively uncapped. */
     val maxPinned: Int get() = 240
@@ -63,6 +75,12 @@ class SettingsStore(context: Context) {
         dockMagnification = prefs.getBoolean(KEY_DOCK_MAGNIFICATION, true),
         onboardingDone = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
         showClockHome = prefs.getBoolean(KEY_CLOCK_HOME, false),
+        haptics = prefs.getBoolean(KEY_HAPTICS, true),
+        dockOnRight = prefs.getBoolean(KEY_DOCK_RIGHT, false),
+        oneHanded = prefs.getBoolean(KEY_ONE_HANDED, false),
+        autoTheme = prefs.getBoolean(KEY_AUTO_THEME, false),
+        smartRow = prefs.getBoolean(KEY_SMART_ROW, true),
+        lastSeenVersion = prefs.getString(KEY_LAST_VERSION, "").orEmpty(),
     )
 
     fun save(settings: LauncherSettings) {
@@ -83,6 +101,12 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_DOCK_MAGNIFICATION, settings.dockMagnification)
             .putBoolean(KEY_ONBOARDING_DONE, settings.onboardingDone)
             .putBoolean(KEY_CLOCK_HOME, settings.showClockHome)
+            .putBoolean(KEY_HAPTICS, settings.haptics)
+            .putBoolean(KEY_DOCK_RIGHT, settings.dockOnRight)
+            .putBoolean(KEY_ONE_HANDED, settings.oneHanded)
+            .putBoolean(KEY_AUTO_THEME, settings.autoTheme)
+            .putBoolean(KEY_SMART_ROW, settings.smartRow)
+            .putString(KEY_LAST_VERSION, settings.lastSeenVersion)
             .apply()
     }
 
@@ -117,5 +141,11 @@ class SettingsStore(context: Context) {
         const val KEY_DOCK_MAGNIFICATION = "dock_magnification"
         const val KEY_ONBOARDING_DONE = "onboarding_done"
         const val KEY_CLOCK_HOME = "clock_home"
+        const val KEY_HAPTICS = "haptics"
+        const val KEY_DOCK_RIGHT = "dock_on_right"
+        const val KEY_ONE_HANDED = "one_handed"
+        const val KEY_AUTO_THEME = "auto_theme"
+        const val KEY_SMART_ROW = "smart_row"
+        const val KEY_LAST_VERSION = "last_seen_version"
     }
 }

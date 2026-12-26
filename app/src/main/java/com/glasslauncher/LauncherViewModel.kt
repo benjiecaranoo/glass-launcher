@@ -22,6 +22,9 @@ import com.glasslauncher.data.LaunchStore
 import com.glasslauncher.data.HomeOrdering
 import com.glasslauncher.data.HomePages
 import com.glasslauncher.data.LayoutBackup
+import com.glasslauncher.data.LayoutSnapshots
+import com.glasslauncher.data.ReleaseInfo
+import com.glasslauncher.data.Suggestions
 import com.glasslauncher.data.CustomShortcutStore
 import com.glasslauncher.data.AppPair
 import com.glasslauncher.data.AppPairStore
@@ -42,6 +45,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -55,6 +59,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val customShortcutStore = CustomShortcutStore(application)
     private val appPairStore = AppPairStore(application)
     private val shortcutSelection = ShortcutSelection(application)
+    private val snapshotStore = LayoutSnapshots(application)
 
     private var preloadJob: Job? = null
 
@@ -158,8 +163,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     lastCrashAt = crashTracker.lastCrashAt(),
                     recentKeys = launchStore.load(),
                     libraryCategories = libraryCategories(apps),
+                    suggestedApps = suggestedApps(apps),
+                    mostUsedApps = mostUsedApps(apps),
+                    snapshots = snapshotStore.load(),
                     isDefaultLauncher = repository.isDefaultLauncher(),
+                    appVersion = appVersion(),
                 )
+                // The home screen is saved once a day, so a bad change can always be
+                // taken back without a backup file.
+                val newest = snapshotStore.load().firstOrNull()?.timestamp ?: 0L
+                if (System.currentTimeMillis() - newest > SNAPSHOT_INTERVAL_MS) {
+                    snapshotStore.save(
+                        LayoutBackup.export(
+                            pinnedKeys = pinned.map { it.key },
+                            folders = folders,
+                            labels = customLabels,
+                            hiddenKeys = hidden,
+                        ),
+                        System.currentTimeMillis(),
+                    )
+                }
                 // Nothing actually changed, so skip the update: returning home should not
                 // rebuild the whole home screen.
                 if (next != _state.value) _state.value = next
@@ -418,6 +441,112 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             folders.map { if (it.id == folderId) it.copy(memberKeys = reordered) else it }
         )
         refresh()
+    }
+
+    /**
+     * The apps that fit the hour of the day. Apps that are already on the home
+     * screen are left out, so the row always brings something new.
+     */
+    private fun suggestedApps(apps: List<AppEntry>): List<AppEntry> {
+        val hour = java.time.LocalTime.now().hour
+        val onHome = _state.value.pinnedKeys + _state.value.dockKeys
+        val keys = Suggestions.suggest(
+            hour = hour,
+            apps = apps.map { it.key to it.label },
+            alreadyOnHome = onHome,
+        )
+        val byKey = apps.associateBy { it.key }
+        return keys.mapNotNull { byKey[it] }
+    }
+
+    /**
+     * The apps that are opened the most.
+     */
+    private fun mostUsedApps(apps: List<AppEntry>): List<AppEntry> {
+        val byKey = apps.associateBy { it.key }
+        return launchStore.mostUsed().mapNotNull { byKey[it] }
+    }
+
+    /**
+     * The home screens that were saved automatically, the newest first.
+     */
+    fun snapshots(): List<LayoutSnapshots.Snapshot> = snapshotStore.load()
+
+    /**
+     * Saves the home screen right now, so it can be brought back later.
+     */
+    fun saveSnapshotNow() {
+        snapshotStore.save(exportLayout(), System.currentTimeMillis())
+        _state.update { it.copy(snapshots = snapshotStore.load()) }
+        toast(R.string.snapshot_saved)
+    }
+
+    /**
+     * Puts a saved home screen back.
+     */
+    fun restoreSnapshot(timestamp: Long) {
+        val snapshot = snapshotStore.load().firstOrNull { it.timestamp == timestamp } ?: return
+        importLayout(snapshot.layout)
+        toast(R.string.snapshot_restored)
+    }
+
+    /**
+     * The version of the launcher that is running.
+     */
+    fun appVersion(): String = runCatching {
+        getApplication<Application>()
+            .packageManager
+            .getPackageInfo(getApplication<Application>().packageName, 0)
+            .versionName
+    }.getOrNull().orEmpty()
+
+    /**
+     * Looks for a newer version of the launcher on GitHub.
+     */
+    suspend fun fetchLatestRelease(): ReleaseInfo? = withContext(Dispatchers.IO) {
+        val text = runCatching {
+            java.net.URL(RELEASE_FEED).openConnection().apply {
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+            }.getInputStream().bufferedReader().use { it.readText() }
+        }.getOrNull() ?: return@withContext null
+        ReleaseInfo.parse(text)
+    }
+
+    /**
+     * Looks for a newer version of the launcher and remembers it when there is one.
+     */
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            val release = fetchLatestRelease()
+            val current = appVersion()
+            _state.update {
+                it.copy(
+                    appVersion = appVersion(),
+                    availableUpdate = if (release != null && release.isNewerThan(current)) {
+                        release
+                    } else {
+                        null
+                    }
+                )
+            }
+        }
+    }
+
+    /** Forgets the newer version, for example when the user says no. */
+    fun clearUpdate() {
+        _state.update { it.copy(availableUpdate = null) }
+    }
+
+    /**
+     * Remembers that the user has seen what is new in this version.
+     */
+    fun markVersionSeen() {
+        val version = appVersion()
+        if (version.isEmpty()) return
+        if (_state.value.settings.lastSeenVersion == version) return
+        updateSettings { it.copy(lastSeenVersion = version) }
     }
 
     /**
@@ -1001,9 +1130,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     companion object {
+        /** Where the launcher looks for a newer version of itself. */
+        private const val RELEASE_FEED =
+            "https://api.github.com/repos/benjiecaranoo/glass-launcher/releases/latest"
+
         /** The folder grid is four columns wide. */
         private const val FOLDER_COLUMNS = 4
         private const val ICON_PRELOAD_PARALLELISM = 4
+        /** A day between two automatic saves of the home screen. */
+        private const val SNAPSHOT_INTERVAL_MS = 20L * 60L * 60L * 1000L
+
         /** How many home icons are decoded up front, because they are on screen. */
         private const val HOME_VISIBLE = 20
         /** How many apps fill the home screen on the very first start. */

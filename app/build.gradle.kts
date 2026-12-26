@@ -24,8 +24,8 @@ android {
         applicationId = (project.findProperty("altPackage") as String?) ?: "com.glasslauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.12"
+        versionCode = 23
+        versionName = "2.13"
     }
 
     signingConfigs {

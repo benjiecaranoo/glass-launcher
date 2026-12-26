@@ -128,6 +128,13 @@ class MainActivity : ComponentActivity() {
                 },
                 onFinishOnboarding = { picked -> viewModel.finishOnboarding(picked) },
                 onSetDefault = ::openHomeSettings,
+                onSaveSnapshot = { viewModel.saveSnapshotNow() },
+                onShareBugReport = ::shareBugReport,
+                onCheckForUpdates = { viewModel.checkForUpdates() },
+                onOpenDownload = ::openUrl,
+                onMarkVersionSeen = { viewModel.markVersionSeen() },
+                onClearUpdate = { viewModel.clearUpdate() },
+                onPickSnapshot = { timestamp -> viewModel.restoreSnapshot(timestamp) },
             )
         }
     }
@@ -219,6 +226,42 @@ class MainActivity : ComponentActivity() {
             }
         }.getOrNull()
         if (json != null) viewModel.importLayout(json)
+    }
+
+    /**
+     * Writes a report of what the launcher is doing and offers it to the user, so
+     * a problem can be looked at without any personal data.
+     */
+    private fun shareBugReport() {
+        val state = viewModel.state.value
+        val report = com.glasslauncher.data.BugReport.build(
+            appName = getString(R.string.app_name),
+            version = viewModel.appVersion(),
+            device = android.os.Build.MODEL,
+            stats = listOf(
+                "Apps" to state.apps.size.toString(),
+                "On the home screen" to state.pinned.size.toString(),
+                "Folders" to state.folders.size.toString(),
+                "Crashes" to state.crashCount.toString(),
+                "Safe mode" to state.safeMode.toString(),
+            ),
+        )
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.app_name) + " " + viewModel.appVersion())
+            putExtra(Intent.EXTRA_TEXT, report)
+        }
+        runCatching {
+            startActivity(Intent.createChooser(send, getString(R.string.settings_bug_report)))
+        }
+    }
+
+    /** Opens a link, for example the download of a new version. */
+    private fun openUrl(url: String) {
+        if (url.isEmpty()) return
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
     }
 
     private fun openHomeSettings() {
