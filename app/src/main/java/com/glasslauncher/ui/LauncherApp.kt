@@ -39,6 +39,7 @@ import com.glasslauncher.LauncherViewModel
 import com.glasslauncher.R
 import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.BadgeCounts
+import com.glasslauncher.data.CustomShortcut
 import com.glasslauncher.data.Folder
 import com.glasslauncher.data.LauncherSettings
 import com.glasslauncher.data.NotificationPreviews
@@ -116,10 +117,13 @@ fun LauncherApp(
     onExportLayout: () -> Unit = {},
     /** Reads the home screen back from a file. */
     onImportLayout: () -> Unit = {},
+    /** Makes a quick action of the user's own. */
+    onCreateCustomShortcut: (String, CustomShortcut.Kind, String) -> Unit = { _, _, _ -> },
 ) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
+    var customShortcutOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -281,6 +285,7 @@ fun LauncherApp(
                                 onClearWallpaper = onClearWallpaper,
                                 onExportLayout = onExportLayout,
                                 onImportLayout = onImportLayout,
+                                onNewShortcut = { customShortcutOpen = true },
                                 onClose = { settingsOpen = false },
                             )
                         }
@@ -437,12 +442,23 @@ fun LauncherApp(
         }
     }
 
+    if (customShortcutOpen) {
+        CustomShortcutDialog(
+            onDismiss = { customShortcutOpen = false },
+            onCreate = { label, kind, value ->
+                onCreateCustomShortcut(label, kind, value)
+                customShortcutOpen = false
+            },
+        )
+    }
+
     BackHandler(
         enabled = selectedKey != null || settingsOpen || openFolderId != null ||
-            searchOpen || diagnosticsOpen,
+            searchOpen || diagnosticsOpen || customShortcutOpen,
     ) {
         when {
             selectedKey != null -> selectedKey = null
+            customShortcutOpen -> customShortcutOpen = false
             searchOpen -> searchOpen = false
             diagnosticsOpen -> diagnosticsOpen = false
             settingsOpen -> settingsOpen = false

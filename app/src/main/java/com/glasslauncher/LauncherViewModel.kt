@@ -14,11 +14,15 @@ import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.CrashTracker
 import com.glasslauncher.data.Folder
 import com.glasslauncher.data.FolderStore
+import com.glasslauncher.data.CustomShortcut
 import com.glasslauncher.data.HomeCategories
 import com.glasslauncher.data.HomeFolders
+import com.glasslauncher.data.LibraryCategories
+import com.glasslauncher.data.LaunchStore
 import com.glasslauncher.data.HomeOrdering
 import com.glasslauncher.data.HomePages
 import com.glasslauncher.data.LayoutBackup
+import com.glasslauncher.data.CustomShortcutStore
 import com.glasslauncher.data.LabelStore
 import com.glasslauncher.data.LauncherSettings
 import com.glasslauncher.data.PinnedAppsStore
@@ -44,6 +48,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val folderStore = FolderStore(application)
     private val labelStore = LabelStore(application)
     private val crashTracker = CrashTracker(application)
+    private val launchStore = LaunchStore(application)
+    private val customShortcutStore = CustomShortcutStore(application)
 
     private var preloadJob: Job? = null
 
@@ -108,6 +114,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     pinnedStore.save(saved)
                     pinnedStore.markPinsInitialized()
                 }
+                // The quick actions that were pinned to the home screen are read
+                // again, otherwise their icons would disappear on the next start.
+                saved.filter { AppEntry.isShortcutKey(it) }
+                    .map { it.removePrefix(AppEntry.SHORTCUT_PREFIX).substringBefore(':') }
+                    .distinct()
+                    .forEach { packageName ->
+                        val loaded = repository.loadShortcuts(packageName)
+                        if (loaded.isNotEmpty()) {
+                            _shortcutCache.update { it + (packageName to loaded) }
+                        }
+                    }
+
                 val settings = settingsStore.load()
                 val pinned = socialsFirst(apps, resolvePins(saved, apps, folders), settings, inFolders)
                 if (pinned.map { it.key } != saved) pinnedStore.save(pinned.map { it.key })
@@ -127,6 +145,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     safeMode = _state.value.safeMode,
                     crashCount = crashTracker.crashCount(),
                     lastCrashAt = crashTracker.lastCrashAt(),
+                    recentKeys = launchStore.load(),
+                    libraryCategories = libraryCategories(apps),
                     isDefaultLauncher = repository.isDefaultLauncher(),
                 )
                 // Nothing actually changed, so skip the update: returning home should not
@@ -163,6 +183,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 componentName = ComponentName("gap", key),
                 isGap = true,
             )
+        } else if (AppEntry.isCustomKey(key)) {
+            resolveCustomEntry(key)
         } else if (AppEntry.isShortcutKey(key)) {
             resolveShortcutEntry(key)
         } else if (Folder.isFolderKey(key)) {
@@ -294,6 +316,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             deleteFolder(Folder.idOf(entry.key))
             return
         }
+        // A quick action the user made goes away with it.
+        if (entry.customShortcutId != null) {
+            removeCustomShortcut(entry)
+            return
+        }
         captureUndo(R.string.undo_removed_from_home)
         val keys = _state.value.pinned.map { it.key }.filter { it != entry.key }
         pinnedStore.save(keys)
@@ -376,6 +403,37 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
+     * The group every app belongs to in the app library.
+     */
+    private suspend fun libraryCategories(apps: List<AppEntry>): Map<String, String> {
+        val games = repository.gamePackages()
+        val social = apps.filter { it.isSocialApp() }.map { it.packageName }.toSet()
+        return apps.associate { entry ->
+            entry.packageName to LibraryCategories.categoryOf(
+                packageName = entry.packageName,
+                label = entry.label,
+                gamePackages = games,
+                socialPackages = social,
+            )
+        }
+    }
+
+    /**
+     * A quick action the user made, on the home screen.
+     */
+    private fun resolveCustomEntry(key: String): AppEntry? {
+        val id = key.removePrefix(AppEntry.CUSTOM_PREFIX)
+        val shortcut = customShortcutStore.load().firstOrNull { it.id == id } ?: return null
+        return AppEntry(
+            key = key,
+            label = shortcut.label,
+            packageName = "",
+            componentName = ComponentName("custom", id),
+            customShortcutId = id,
+        )
+    }
+
+    /**
      * A quick action that was pinned to the home screen. It wears the name of the
      * shortcut and launches that shortcut, not the app.
      */
@@ -394,6 +452,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             componentName = ComponentName(packageName, ""),
             shortcutId = shortcutId,
         )
+    }
+
+    /**
+     * A quick action the user made. It lands on the home screen right away.
+     */
+    fun createCustomShortcut(label: String, kind: CustomShortcut.Kind, value: String) {
+        val name = cleanName(label)
+        if (name.isBlank()) return
+        val shortcut = CustomShortcut(
+            id = "c" + System.currentTimeMillis(),
+            label = name,
+            kind = kind,
+            value = cleanName(value),
+        )
+        customShortcutStore.save(customShortcutStore.load() + shortcut)
+        val key = AppEntry.customKey(shortcut.id)
+        if (!_state.value.pinned.map { it.key }.contains(key)) {
+            pinnedStore.save(_state.value.pinned.map { it.key } + key)
+        }
+        toast(R.string.shortcut_created)
+        refresh()
+    }
+
+    /** Takes a quick action the user made off the home screen and forgets it. */
+    fun removeCustomShortcut(entry: AppEntry) {
+        val id = entry.customShortcutId ?: return
+        customShortcutStore.save(customShortcutStore.load().filter { it.id != id })
+        pinnedStore.save(_state.value.pinned.map { it.key }.filter { it != entry.key })
+        refresh()
     }
 
     /**

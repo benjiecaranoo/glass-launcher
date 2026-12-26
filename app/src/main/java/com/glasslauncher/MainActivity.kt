@@ -111,6 +111,9 @@ class MainActivity : ComponentActivity() {
                 onClearWallpaper = viewModel::clearWallpaper,
                 onExportLayout = { exportLayout.launch("glass-launcher-layout.txt") },
                 onImportLayout = { importLayout.launch(arrayOf("text/plain")) },
+                onCreateCustomShortcut = { label, kind, value ->
+                    viewModel.createCustomShortcut(label, kind, value)
+                },
             )
         }
     }

@@ -143,4 +143,24 @@
     <string name="settings_export">Export the home screen</string>
     <string name="settings_import">Import a home screen</string>
     <string name="settings_backup_hint">Saves your home screen to a file, so you can put it back later or move it to another phone.</string>
+    <string name="action_new_shortcut">New quick action</string>
+    <string name="shortcut_name_hint">Name</string>
+    <string name="kind_website">Website</string>
+    <string name="kind_settings">Settings</string>
+    <string name="kind_camera">Camera</string>
+    <string name="kind_call">Call</string>
+    <string name="shortcut_website_hint">Website address</string>
+    <string name="shortcut_settings_hint">Settings page</string>
+    <string name="shortcut_call_hint">Phone number</string>
+    <string name="shortcut_camera_hint">Camera</string>
+    <string name="settings_page_wifi">Wi-Fi</string>
+    <string name="settings_page_sound">Sound</string>
+    <string name="settings_page_battery">Battery</string>
+    <string name="settings_page_apps">Apps</string>
+    <string name="shortcut_created">Quick action added to the home screen</string>
+    <string name="settings_new_shortcut">Make a quick action</string>
+    <string name="settings_new_shortcut_hint">Makes a shortcut of your own: a website, a settings page, the camera or a phone number.</string>
+    <string name="settings_reduce_motion">Reduce motion</string>
+    <string name="settings_reduce_motion_hint">Turns the wobble of the icons, the magnification of the dock and the movement of the pages off.</string>
+    <string name="library_recents">Recents</string>
 </resources>

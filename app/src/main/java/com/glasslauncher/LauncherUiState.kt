@@ -1,0 +1,33 @@
+package com.glasslauncher
+
+import com.glasslauncher.data.AppShortcut
+import com.glasslauncher.data.Folder
+import com.glasslauncher.data.LauncherSettings
+import com.glasslauncher.model.AppEntry
+
+data class LauncherUiState(
+    val apps: List<AppEntry> = emptyList(),
+    val pinned: List<AppEntry> = emptyList(),
+    val pinnedKeys: Set<String> = emptySet(),
+    val hiddenKeys: Set<String> = emptySet(),
+    val dock: List<AppEntry> = emptyList(),
+    val dockKeys: List<String> = emptyList(),
+    /** The folders on the home screen. */
+    val folders: List<Folder> = emptyList(),
+    val settings: LauncherSettings = LauncherSettings(),
+    val isLoading: Boolean = true,
+    /** True after repeated crashes: the launcher starts in its stripped down mode. */
+    val safeMode: Boolean = false,
+    /** True when the installed apps could not be read at all. */
+    val loadFailed: Boolean = false,
+    /** How many crashes have been counted, and when the last one happened. */
+    val crashCount: Int = 0,
+    val lastCrashAt: Long = 0L,
+    val isDefaultLauncher: Boolean = true,
+    /** The quick actions of the app whose long-press menu is open. */
+    val shortcuts: List<AppShortcut> = emptyList(),
+    /** The apps that were opened last, the newest first. */
+    val recentKeys: List<String> = emptyList(),
+    /** The group every app belongs to in the app library. */
+    val libraryCategories: Map<String, String> = emptyMap(),
+)

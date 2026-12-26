@@ -144,4 +144,24 @@
     <string name="settings_export">导出主屏幕</string>
     <string name="settings_import">导入主屏幕</string>
     <string name="settings_backup_hint">把主屏幕保存到文件，以后可以恢复或换到另一台手机上。</string>
+    <string name="action_new_shortcut">新建快捷方式</string>
+    <string name="shortcut_name_hint">名称</string>
+    <string name="kind_website">网站</string>
+    <string name="kind_settings">设置</string>
+    <string name="kind_camera">相机</string>
+    <string name="kind_call">拨号</string>
+    <string name="shortcut_website_hint">网址</string>
+    <string name="shortcut_settings_hint">设置页面</string>
+    <string name="shortcut_call_hint">电话号码</string>
+    <string name="shortcut_camera_hint">相机</string>
+    <string name="settings_page_wifi">Wi-Fi</string>
+    <string name="settings_page_sound">声音</string>
+    <string name="settings_page_battery">电池</string>
+    <string name="settings_page_apps">应用</string>
+    <string name="shortcut_created">快捷方式已添加到主屏幕</string>
+    <string name="settings_new_shortcut">创建快捷方式</string>
+    <string name="settings_new_shortcut_hint">创建自己的快捷方式：网站、设置页面、相机或电话号码。</string>
+    <string name="settings_reduce_motion">减少动态效果</string>
+    <string name="settings_reduce_motion_hint">关闭图标抖动、程序坞放大和页面移动动画。</string>
+    <string name="library_recents">最近使用</string>
 </resources>

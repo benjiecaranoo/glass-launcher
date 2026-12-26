@@ -27,6 +27,8 @@ data class AppEntry(
     val isGap: Boolean = false,
     /** Set when the entry stands for a quick action of an app. */
     val shortcutId: String? = null,
+    /** Set when the entry stands for a quick action the user made. */
+    val customShortcutId: String? = null,
 ) {
     val searchKey: String get() = label.lowercase()
 
@@ -37,9 +39,16 @@ data class AppEntry(
         /** The key of a quick action that was pinned to the home screen. */
         const val SHORTCUT_PREFIX = "shortcut:"
 
+        /** The key of a quick action the user made. */
+        const val CUSTOM_PREFIX = "custom:"
+
         fun isGapKey(key: String): Boolean = key.startsWith(GAP_PREFIX)
 
         fun isShortcutKey(key: String): Boolean = key.startsWith(SHORTCUT_PREFIX)
+
+        fun isCustomKey(key: String): Boolean = key.startsWith(CUSTOM_PREFIX)
+
+        fun customKey(id: String): String = CUSTOM_PREFIX + id
 
         fun gapKey(id: String): String = GAP_PREFIX + id
 

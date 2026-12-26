@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -97,6 +98,7 @@ import android.graphics.BitmapFactory
 import com.glasslauncher.R
 import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.Folder
+import com.glasslauncher.data.LibraryCategories
 import com.glasslauncher.model.AppEntry
 import com.glasslauncher.ui.PageSlots
 import com.glasslauncher.ui.components.AppIconTile
@@ -193,6 +195,7 @@ fun IosHome(
     // The number of columns is a setting, so the grid, the pages and the drop
     // targets all follow it.
     val columns = state.settings.gridColumns
+    val reduceMotion = state.settings.reduceMotion
     val pageSize = columns * rowsPerPage
     val homePages = ((pinned.size + pageSize - 1) / pageSize).coerceAtLeast(1)
     val totalPages = homePages + 1 // last page is the App Library
@@ -245,7 +248,26 @@ fun IosHome(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onGloballyPositioned { screenWidthPx = it.size.width.toFloat() },
+            .onGloballyPositioned { screenWidthPx = it.size.width.toFloat() }
+            .pointerInput(Unit) {
+                // Swiping up from the bottom edge opens the search, the way the
+                // assistant gesture works on other phones.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val screenHeight = size.height.toFloat()
+                    var travelled = 0f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) break
+                        travelled += change.positionChange().y
+                        if (!change.pressed) break
+                    }
+                    if (travelled < -70f && down.position.y > screenHeight * 0.82f) {
+                        onOpenSearch()
+                    }
+                }
+            },
     ) {
         // The light theme lays a veil over the wallpaper, so dark text stays readable.
         Box(
@@ -292,7 +314,11 @@ fun IosHome(
             // iOS pages: the page that is coming in sits a little smaller.
             val pageDistance = (pagerState.currentPage - page + pagerState.currentPageOffsetFraction)
                 .absoluteValue
-            val pageScale = 1f - 0.06f * pageDistance.coerceIn(0f, 1f)
+            val pageScale = if (reduceMotion) {
+                1f
+            } else {
+                1f - 0.06f * pageDistance.coerceIn(0f, 1f)
+            }
             if (page < homePages) {
                 HomePage(
                     pinned = pinned,
@@ -331,6 +357,7 @@ fun IosHome(
                     onEditModeChange = onEditModeChange,
                     onRemoveFromHome = onRemoveFromHome,
                     onLeaveSpace = onLeaveSpace,
+                    reduceMotion = reduceMotion,
                     selectedKeys = selectedKeys,
                     onToggleSelect = { entry ->
                         selectedKeys = if (entry.key in selectedKeys) {
@@ -356,6 +383,8 @@ fun IosHome(
                     pinnedKeys = state.pinnedKeys,
                     hiddenKeys = state.hiddenKeys,
                     shortcuts = shortcutCache,
+                    recentKeys = state.recentKeys,
+                    categories = state.libraryCategories,
                     onLaunch = onLaunch,
                     onAppLongPress = onAppLongPress,
                     onLoadShortcuts = onLoadShortcuts,
@@ -450,16 +479,20 @@ fun IosHome(
                 SearchPill(onClick = onOpenSearch)
                 Spacer(Modifier.height(12.dp))
             }
-            GlassDock(
-                apps = state.dock,
-                dragOverlay = dragOverlay,
-                iconSize = state.settings.iconSize.sizeDp.dp,
-                highlightSlot = dockHoverSlot,
-                onBounds = { dockBounds = it },
-                onLaunch = onLaunch,
-                onAppLongPress = onAppLongPress,
-                onReorderDock = onReorderDock,
-            )
+            // iOS takes the dock away when the app library is open.
+            if (pagerState.currentPage != appLibraryPage) {
+                GlassDock(
+                    apps = state.dock,
+                    dragOverlay = dragOverlay,
+                    iconSize = state.settings.iconSize.sizeDp.dp,
+                    reduceMotion = reduceMotion,
+                    highlightSlot = dockHoverSlot,
+                    onBounds = { dockBounds = it },
+                    onLaunch = onLaunch,
+                    onAppLongPress = onAppLongPress,
+                    onReorderDock = onReorderDock,
+                )
+            }
         }
     }
 
@@ -593,6 +626,7 @@ private fun HomePage(
     onEditModeChange: (Boolean) -> Unit,
     onRemoveFromHome: (AppEntry) -> Unit,
     onLeaveSpace: (AppEntry) -> Unit,
+    reduceMotion: Boolean,
     selectedKeys: Set<String>,
     onToggleSelect: (AppEntry) -> Unit,
     onOpenHomeSettings: () -> Unit,
@@ -643,6 +677,7 @@ private fun HomePage(
                 onLeaveSpace = onLeaveSpace,
                 selectedKeys = selectedKeys,
                 onToggleSelect = onToggleSelect,
+                reduceMotion = reduceMotion,
             )
         }
     }
@@ -677,6 +712,7 @@ private fun PageGrid(
     onLeaveSpace: (AppEntry) -> Unit,
     selectedKeys: Set<String>,
     onToggleSelect: (AppEntry) -> Unit,
+    reduceMotion: Boolean,
 ) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
@@ -756,7 +792,7 @@ private fun PageGrid(
                             )
                         }
                         val phase = (entry.key.hashCode().let { if (it < 0) -it else it } % 100) / 100f
-                        val angle = if (editing) {
+                        val angle = if (editing && !reduceMotion) {
                             sin((jigglePhase + phase) * 2f * PI.toFloat()) * 1.8f
                         } else {
                             0f
@@ -1025,6 +1061,8 @@ private fun AppLibraryPage(
     pinnedKeys: Set<String>,
     hiddenKeys: Set<String>,
     shortcuts: Map<String, List<AppShortcut>>,
+    recentKeys: List<String>,
+    categories: Map<String, String>,
     onLaunch: (AppEntry) -> Unit,
     onAppLongPress: (AppEntry) -> Unit,
     onLoadShortcuts: (String) -> Unit,
@@ -1033,10 +1071,21 @@ private fun AppLibraryPage(
     onRemoveFromHome: (AppEntry) -> Unit,
 ) {
     val palette = LocalPalette.current
+    val recent = remember(apps, recentKeys) {
+        recentKeys.mapNotNull { key -> apps.firstOrNull { it.key == key } }
+    }
+    var query by rememberSaveable { mutableStateOf("") }
+    val sections = remember(apps, categories, query) {
+        val needle = query.trim().lowercase()
+        val visible = if (needle.isEmpty()) apps else apps.filter { it.searchKey.contains(needle) }
+        LibraryCategories.order.mapNotNull { category ->
+            val members = visible.filter { categories[it.packageName] == category }
+            if (members.isEmpty()) null else category to members
+        }
+    }
     val removeHomeLabel = stringResource(R.string.action_remove_home)
     val hideLabel = stringResource(R.string.action_hide)
     val moreLabel = stringResource(R.string.action_more)
-    var query by rememberSaveable { mutableStateOf("") }
     val filtered = remember(apps, query) {
         val needle = query.trim().lowercase()
         if (needle.isEmpty()) apps else apps.filter { it.searchKey.contains(needle) }
@@ -1093,7 +1142,48 @@ private fun AppLibraryPage(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 )
             }
-            items(items = filtered, key = { it.key }, contentType = { "app" }) { entry ->
+            if (recent.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Text(
+                            text = stringResource(R.string.library_recents),
+                            style = TextStyle(
+                                color = palette.onWallpaper,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        ) {
+                            recent.take(10).forEach { entry ->
+                                AppIconTile(
+                                    entry = entry,
+                                    onClick = { onLaunch(entry) },
+                                    onLongClick = { onAppLongPress(entry) },
+                                    iconSize = iconSize,
+                                    showLabel = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            sections.forEach { (category, members) ->
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        text = category,
+                        style = TextStyle(
+                            color = palette.onWallpaper,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                    )
+                }
+                items(items = members, key = { it.key }, contentType = { "app" }) { entry ->
                 LibraryTile(
                     entry = entry,
                     iconSize = iconSize,
@@ -1121,6 +1211,7 @@ private fun AppLibraryPage(
                     onLaunch = { onLaunch(entry) },
                     onLongPress = { onAppLongPress(entry) },
                 )
+                }
             }
         }
     }
@@ -1347,6 +1438,7 @@ private fun GlassDock(
     apps: List<AppEntry>,
     dragOverlay: DragOverlayState,
     iconSize: Dp,
+    reduceMotion: Boolean = false,
     highlightSlot: Int?,
     onBounds: (Rect) -> Unit,
     onLaunch: (AppEntry) -> Unit,
@@ -1463,7 +1555,7 @@ private fun GlassDock(
                             Modifier
                         }).graphicsLayer {
                             // iOS 16 dock: the icon under the finger grows and lifts.
-                            if (cellWidth > 0f) {
+                            if (cellWidth > 0f && !reduceMotion) {
                                 val center = slot * cellWidth + cellWidth / 2f
                                 val distance = abs(center - pointerX)
                                 val proximity = if (touching) {

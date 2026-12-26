@@ -56,6 +56,7 @@ fun SettingsScreen(
     onClearWallpaper: () -> Unit,
     onExportLayout: () -> Unit,
     onImportLayout: () -> Unit,
+    onNewShortcut: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
@@ -257,6 +258,26 @@ fun SettingsScreen(
             TextButton(onClick = onImportLayout) {
                 Text(stringResource(R.string.settings_import))
             }
+            TextButton(onClick = onNewShortcut) {
+                Text(stringResource(R.string.settings_new_shortcut))
+            }
+            Text(
+                text = stringResource(R.string.settings_new_shortcut_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            SwitchRow(
+                label = stringResource(R.string.settings_reduce_motion),
+                checked = settings.reduceMotion,
+                onCheckedChange = { value -> onUpdate { it.copy(reduceMotion = value) } },
+            )
+            Text(
+                text = stringResource(R.string.settings_reduce_motion_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
             Text(
                 text = stringResource(R.string.settings_backup_hint),
                 style = MaterialTheme.typography.bodySmall,

@@ -15,6 +15,8 @@ data class LauncherSettings(
     val wallpaperPath: String? = null,
     /** Whether the icons of an installed icon pack are used. */
     val useIconPack: Boolean = false,
+    /** Turns the wobble, the magnification and the parallax off. */
+    val reduceMotion: Boolean = false,
 ) {
     /** Home pages scroll horizontally, so pins are effectively uncapped. */
     val maxPinned: Int get() = 240
@@ -38,6 +40,7 @@ class SettingsStore(context: Context) {
         keepSocialsFirst = prefs.getBoolean(KEY_SOCIALS_FIRST, true),
         wallpaperPath = prefs.getString(KEY_WALLPAPER, null)?.takeIf { it.isNotBlank() },
         useIconPack = prefs.getBoolean(KEY_ICON_PACK, false),
+        reduceMotion = prefs.getBoolean(KEY_REDUCE_MOTION, false),
     )
 
     fun save(settings: LauncherSettings) {
@@ -50,6 +53,7 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_SOCIALS_FIRST, settings.keepSocialsFirst)
             .putString(KEY_WALLPAPER, settings.wallpaperPath)
             .putBoolean(KEY_ICON_PACK, settings.useIconPack)
+            .putBoolean(KEY_REDUCE_MOTION, settings.reduceMotion)
             .apply()
     }
 
@@ -76,5 +80,6 @@ class SettingsStore(context: Context) {
         const val KEY_SOCIALS_FIRST = "keep_socials_first"
         const val KEY_WALLPAPER = "wallpaper_path"
         const val KEY_ICON_PACK = "use_icon_pack"
+        const val KEY_REDUCE_MOTION = "reduce_motion"
     }
 }

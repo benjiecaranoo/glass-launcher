@@ -33,6 +33,12 @@ class AppRepository(private val context: Context) {
     /** The intents of the quick actions that were read, so they can be started. */
     private val shortcutIntents = mutableMapOf<String, Intent>()
 
+    /** The apps that were opened last. */
+    private val launchStore = LaunchStore(context)
+
+    /** The quick actions the user made. */
+    private val customShortcutStore = CustomShortcutStore(context)
+
     /**
      * Icon decoding is CPU heavy, so every decode (tile or prewarm) shares this small
      * pool. Without it a screen full of tiles starts dozens of decodes at once and the
@@ -216,6 +222,14 @@ class AppRepository(private val context: Context) {
     }
 
     fun launch(entry: AppEntry) {
+        // A quick action the user made does its own thing.
+        if (entry.customShortcutId != null) {
+            val shortcut = customShortcutStore.load()
+                .firstOrNull { it.id == entry.customShortcutId }
+            if (shortcut != null) launchCustom(shortcut)
+            return
+        }
+        launchStore.record(entry.key)
         // A pinned quick action starts the shortcut, not the app.
         if (entry.shortcutId != null) {
             val shortcut = shortcutIntents[entry.shortcutId]
@@ -234,6 +248,37 @@ class AppRepository(private val context: Context) {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    /**
+     * Starts a quick action the user made: open a website, open a page of the system
+     * settings, take a photo or call a number.
+     */
+    fun launchCustom(shortcut: CustomShortcut) {
+        val intent = when (shortcut.kind) {
+            CustomShortcut.Kind.WEBSITE ->
+                Intent(Intent.ACTION_VIEW, Uri.parse(shortcut.value))
+            CustomShortcut.Kind.SETTINGS -> settingsIntent(shortcut.value)
+            CustomShortcut.Kind.CAMERA -> Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            CustomShortcut.Kind.CALL ->
+                Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + shortcut.value))
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    /** The pages of the system settings a quick action can open. */
+    private fun settingsIntent(name: String): Intent = when (name) {
+        "wifi" -> Intent(Settings.ACTION_WIFI_SETTINGS)
+        "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+        "display" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+        "sound" -> Intent(Settings.ACTION_SOUND_SETTINGS)
+        "battery" -> Intent("android.settings.BATTERY_SAVER_SETTINGS")
+        "storage" -> Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+        "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+        "apps" -> Intent(Settings.ACTION_APPLICATION_SETTINGS)
+        "airplane" -> Intent("android.settings.AIRPLANE_MODE_SETTINGS")
+        else -> Intent(Settings.ACTION_SETTINGS)
     }
 
     fun openAppInfo(entry: AppEntry) {
