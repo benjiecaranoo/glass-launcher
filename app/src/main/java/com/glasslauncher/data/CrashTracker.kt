@@ -1,0 +1,51 @@
+package com.glasslauncher.data
+
+import android.content.Context
+
+/**
+ * Counts uncaught crashes. After a few failed starts the launcher comes up in a
+ * stripped down mode, so a repeating crash can never leave the phone without a
+ * working home screen.
+ */
+class CrashTracker(context: Context) {
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun recordCrash() {
+        prefs.edit()
+            .putInt(KEY_CRASHES, prefs.getInt(KEY_CRASHES, 0) + 1)
+            .putLong(KEY_LAST_CRASH, System.currentTimeMillis())
+            .commit()
+    }
+
+    /** How many crashes have been recorded since the last reset. */
+    fun crashCount(): Int = prefs.getInt(KEY_CRASHES, 0)
+
+    /** Wall clock time of the last recorded crash, or 0 when there was none. */
+    fun lastCrashAt(): Long = prefs.getLong(KEY_LAST_CRASH, 0L)
+
+    fun clearCrashes() {
+        prefs.edit().putInt(KEY_CRASHES, 0).commit()
+    }
+
+    /** True when the launcher should start in safe mode. */
+    fun shouldStartSafeMode(): Boolean = prefs.getInt(KEY_CRASHES, 0) >= CRASH_LIMIT
+
+    /**
+     * A launcher that stayed up for a while is healthy again, so one counted crash
+     * is forgiven. Three crashes in a row are a real problem, three crashes spread
+     * over months are not.
+     */
+    fun noteSuccessfulStart() {
+        val crashes = prefs.getInt(KEY_CRASHES, 0)
+        if (crashes > 0) prefs.edit().putInt(KEY_CRASHES, crashes - 1).commit()
+    }
+
+    companion object {
+        /** How many failed starts are allowed before safe mode kicks in. */
+        const val CRASH_LIMIT = 3
+        private const val PREFS_NAME = "glass_launcher_crash"
+        private const val KEY_CRASHES = "crash_count"
+        private const val KEY_LAST_CRASH = "last_crash"
+    }
+}
