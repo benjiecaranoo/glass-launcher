@@ -1,6 +1,7 @@
 package com.glasslauncher
 
 import android.app.Application
+import android.util.Log
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
@@ -9,6 +10,7 @@ import java.io.File
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.glasslauncher.data.LoadError
 import com.glasslauncher.data.AppRepository
 import com.glasslauncher.data.AppShortcut
 import com.glasslauncher.data.CrashTracker
@@ -108,71 +110,115 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Called on every resume so installs and uninstalls show up immediately. */
     fun refresh() {
         viewModelScope.launch {
-            try {
-                val rawApps = repository.loadApps()
-                // A name the user gave an app wins over the name the system gave it.
-                val customLabels = labelStore.load()
-                val apps = rawApps.map { entry ->
-                    val label = HomeFolders.labelFor(customLabels, entry.packageName, entry.label)
-                    if (label == entry.label) entry else entry.copy(label = label)
+            val rawApps = try {
+                repository.loadApps()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                // The app list could not be read at all. Show the recovery screen
+                // instead of an empty home screen that looks like a bug, and say what
+                // went wrong so the reason can be read from a screenshot.
+                Log.e(TAG, "Could not read the installed apps", error)
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        loadFailed = true,
+                        loadError = LoadError.describe(error),
+                    )
                 }
-                val folders = folderStore.load()
-                val inFolders = folders.flatMap { it.memberKeys }.toSet()
-                var saved = pinnedStore.load()
-                if (!pinnedStore.isPinsInitialized() && apps.isNotEmpty()) {
-                    saved = apps.filter { it.key !in inFolders }.take(INITIAL_PINS).map { it.key }
-                    pinnedStore.save(saved)
-                    pinnedStore.markPinsInitialized()
-                }
-                // The quick actions that were pinned to the home screen are read
-                // again, otherwise their icons would disappear on the next start.
-                saved.filter { AppEntry.isShortcutKey(it) }
-                    .map { it.removePrefix(AppEntry.SHORTCUT_PREFIX).substringBefore(':') }
-                    .distinct()
-                    .forEach { packageName ->
-                        val loaded = repository.loadShortcuts(packageName)
-                        if (loaded.isNotEmpty()) {
-                            _shortcutCache.update { it + (packageName to loaded) }
-                        }
-                    }
+                return@launch
+            }
 
-                var settings = settingsStore.load()
-                // A launcher that was already in use does not need the welcome flow
-                // again, so an upgrade never shows it.
-                if (!settings.onboardingDone && saved.isNotEmpty()) {
-                    settings = settings.copy(onboardingDone = true)
-                    settingsStore.save(settings)
+            // Everything below is best effort. A broken folder, a failed backup or a
+            // setting that cannot be read must never keep the home screen away.
+            val customLabels = soft("read the custom names", emptyMap<String, String>()) {
+                labelStore.load()
+            }
+            val apps = rawApps.map { entry ->
+                val label = HomeFolders.labelFor(customLabels, entry.packageName, entry.label)
+                if (label == entry.label) entry else entry.copy(label = label)
+            }
+            val folders = soft("read the folders", emptyList<Folder>()) { folderStore.load() }
+            val inFolders = folders.flatMap { it.memberKeys }.toSet()
+            var saved = soft("read the home screen", emptyList<String>()) { pinnedStore.load() }
+            if (!pinnedStore.isPinsInitialized() && apps.isNotEmpty()) {
+                saved = apps.filter { it.key !in inFolders }.take(INITIAL_PINS).map { it.key }
+                soft("save the home screen", Unit) { pinnedStore.save(saved) }
+                soft("remember the first start", Unit) { pinnedStore.markPinsInitialized() }
+            }
+            // The quick actions that were pinned to the home screen are read
+            // again, otherwise their icons would disappear on the next start.
+            saved.filter { AppEntry.isShortcutKey(it) }
+                .map { it.removePrefix(AppEntry.SHORTCUT_PREFIX).substringBefore(':') }
+                .distinct()
+                .forEach { packageName ->
+                    val loaded = soft("read the quick actions of $packageName", emptyList()) {
+                        repository.loadShortcuts(packageName)
+                    }
+                    if (loaded.isNotEmpty()) {
+                        _shortcutCache.update { it + (packageName to loaded) }
+                    }
                 }
-                val pinned = socialsFirst(apps, resolvePins(saved, apps, folders), settings, inFolders)
-                if (pinned.map { it.key } != saved) pinnedStore.save(pinned.map { it.key })
-                val hidden = settingsStore.loadHidden().filter { key -> apps.any { it.key == key } }.toSet()
-                val dockKeys = pinnedStore.loadDock()
-                val dock = resolveDock(apps, pinned, dockKeys, settings)
-                val next = LauncherUiState(
-                    apps = apps,
-                    pinned = pinned,
-                    pinnedKeys = pinned.mapTo(mutableSetOf()) { entry -> entry.key },
-                    hiddenKeys = hidden,
-                    dock = dock,
-                    dockKeys = dock.map { entry -> entry.key },
-                    folders = folders,
-                    settings = settings,
-                    isLoading = false,
-                    safeMode = _state.value.safeMode,
-                    crashCount = crashTracker.crashCount(),
-                    lastCrashAt = crashTracker.lastCrashAt(),
-                    recentKeys = launchStore.load(),
-                    libraryCategories = libraryCategories(apps),
-                    suggestedApps = suggestedApps(apps),
-                    mostUsedApps = mostUsedApps(apps),
-                    snapshots = snapshotStore.load(),
-                    isDefaultLauncher = repository.isDefaultLauncher(),
-                    appVersion = appVersion(),
-                )
-                // The home screen is saved once a day, so a bad change can always be
-                // taken back without a backup file.
-                val newest = snapshotStore.load().firstOrNull()?.timestamp ?: 0L
-                if (System.currentTimeMillis() - newest > SNAPSHOT_INTERVAL_MS) {
+
+            var settings = soft("read the settings", _state.value.settings) { settingsStore.load() }
+            // A launcher that was already in use does not need the welcome flow
+            // again, so an upgrade never shows it.
+            if (!settings.onboardingDone && saved.isNotEmpty()) {
+                settings = settings.copy(onboardingDone = true)
+                soft("save the settings", Unit) { settingsStore.save(settings) }
+            }
+            val pinned = soft("build the home screen", emptyList<AppEntry>()) {
+                socialsFirst(apps, resolvePins(saved, apps, folders), settings, inFolders)
+            }
+            if (pinned.map { it.key } != saved) {
+                soft("save the home screen", Unit) { pinnedStore.save(pinned.map { it.key }) }
+            }
+            val hidden = soft("read the hidden apps", emptySet<String>()) {
+                settingsStore.loadHidden().filter { key -> apps.any { it.key == key } }.toSet()
+            }
+            val dockKeys = soft("read the dock", emptyList<String>()) { pinnedStore.loadDock() }
+            val dock = soft("build the dock", emptyList<AppEntry>()) {
+                resolveDock(apps, pinned, dockKeys, settings)
+            }
+            val next = LauncherUiState(
+                apps = apps,
+                pinned = pinned,
+                pinnedKeys = pinned.mapTo(mutableSetOf()) { entry -> entry.key },
+                hiddenKeys = hidden,
+                dock = dock,
+                dockKeys = dock.map { entry -> entry.key },
+                folders = folders,
+                settings = settings,
+                isLoading = false,
+                safeMode = _state.value.safeMode,
+                crashCount = soft("read the crash counter", 0) { crashTracker.crashCount() },
+                lastCrashAt = soft("read the last crash", 0L) { crashTracker.lastCrashAt() },
+                recentKeys = soft("read the recent apps", emptyList<String>()) { launchStore.load() },
+                libraryCategories = soft("read the categories", emptyMap<String, String>()) {
+                    libraryCategories(apps)
+                },
+                suggestedApps = soft("read the suggestions", emptyList<AppEntry>()) {
+                    suggestedApps(apps)
+                },
+                mostUsedApps = soft("read the most used apps", emptyList<AppEntry>()) {
+                    mostUsedApps(apps)
+                },
+                snapshots = soft("read the snapshots", emptyList<LayoutSnapshots.Snapshot>()) {
+                    snapshotStore.load()
+                },
+                isDefaultLauncher = soft("read the home app", false) {
+                    repository.isDefaultLauncher()
+                },
+                appVersion = appVersion(),
+                loadError = "",
+            )
+            // The home screen is saved once a day, so a bad change can always be
+            // taken back without a backup file.
+            val newest = soft("read the snapshots", emptyList<LayoutSnapshots.Snapshot>()) {
+                snapshotStore.load()
+            }.firstOrNull()?.timestamp ?: 0L
+            if (System.currentTimeMillis() - newest > SNAPSHOT_INTERVAL_MS) {
+                soft("save the snapshot", Unit) {
                     snapshotStore.save(
                         LayoutBackup.export(
                             pinnedKeys = pinned.map { it.key },
@@ -183,19 +229,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         System.currentTimeMillis(),
                     )
                 }
-                // Nothing actually changed, so skip the update: returning home should not
-                // rebuild the whole home screen.
-                if (next != _state.value) _state.value = next
-                prewarmIcons(apps, pinned.take(HOME_VISIBLE) + dock)
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Exception) {
-                // The app list could not be read at all. Show the recovery screen
-                // instead of an empty home screen that looks like a bug.
-                _state.update { it.copy(isLoading = false, loadFailed = true) }
             }
+            // Nothing actually changed, so skip the update: returning home should not
+            // rebuild the whole home screen.
+            if (next != _state.value) _state.value = next
+            prewarmIcons(apps, pinned.take(HOME_VISIBLE) + dock)
         }
     }
+
+    /**
+     * Runs a step that is allowed to fail. A failure is written to the log and the
+     * fallback is used, so one broken thing cannot take the whole launcher down.
+     */
+    private suspend fun <T> soft(what: String, fallback: T, block: suspend () -> T): T =
+        try {
+            block()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not $what", error)
+            fallback
+        }
 
     /** Retries reading the app list after a failure. */
     fun retryLoad() = refresh()
@@ -1130,6 +1184,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     companion object {
+        /** The name that shows up in the log when something goes wrong. */
+        private const val TAG = "GlassLauncher"
+
         /** Where the launcher looks for a newer version of itself. */
         private const val RELEASE_FEED =
             "https://raw.githubusercontent.com/benjiecaranoo/glass-launcher/main/latest.json"

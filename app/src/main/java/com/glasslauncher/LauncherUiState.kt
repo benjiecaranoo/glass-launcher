@@ -22,6 +22,8 @@ data class LauncherUiState(
     val safeMode: Boolean = false,
     /** True when the installed apps could not be read at all. */
     val loadFailed: Boolean = false,
+    /** What went wrong when the app list could not be read. */
+    val loadError: String = "",
     /** How many crashes have been counted, and when the last one happened. */
     val crashCount: Int = 0,
     val lastCrashAt: Long = 0L,

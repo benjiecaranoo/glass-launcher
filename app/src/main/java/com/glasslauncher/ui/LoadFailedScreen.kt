@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -26,6 +27,7 @@ import com.glasslauncher.R
 fun LoadFailedScreen(
     onRetry: () -> Unit,
     onReset: () -> Unit,
+    error: String = "",
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -48,6 +50,19 @@ fun LoadFailedScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
         )
+        if (error.isNotBlank()) {
+            // The reason is shown, so a screenshot is enough to find the cause.
+            Text(
+                text = error,
+                style = TextStyle(
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                ),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+            )
+        }
         Button(onClick = onRetry) {
             Text(stringResource(R.string.load_failed_retry))
         }

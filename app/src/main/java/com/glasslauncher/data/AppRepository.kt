@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
@@ -13,7 +14,9 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Process
 import android.os.Build
+import android.util.Log
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.compose.runtime.mutableStateMapOf
@@ -83,24 +86,69 @@ class AppRepository(private val context: Context) {
         // it: the cached list is reused until a package is added, changed or removed.
         cachedApps.takeIf { it.isNotEmpty() }?.let { return it }
         return withContext(Dispatchers.IO) {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            packageManager.queryIntentActivities(intent, 0)
-                .asSequence()
-                .filter { it.activityInfo.packageName != context.packageName }
-                .map { info ->
-                    val component = ComponentName(info.activityInfo.packageName, info.activityInfo.name)
-                    AppEntry(
-                        key = component.flattenToShortString(),
-                        label = info.loadLabel(packageManager).toString()
-                            .ifBlank { info.activityInfo.packageName },
-                        packageName = info.activityInfo.packageName,
-                        componentName = component,
-                    )
-                }
-                .distinctBy { it.key }
-                .sortedBy { it.label.lowercase() }
-                .toList()
-        }.also { cachedApps = it }
+            val apps = readWithPackageManager()
+            // Some phones answer the package manager with nothing, for example when
+            // the launcher is not the home app yet. The launcher service usually
+            // still answers, so it is asked as well before giving up.
+            val result = if (apps.isNotEmpty()) apps else readWithLauncherApps()
+            if (result.isEmpty()) {
+                throw IllegalStateException("No launchable apps could be read from the system")
+            }
+            result.also { cachedApps = it }
+        }
+    }
+
+    /** The launchable apps, as the package manager sees them. */
+    private fun readWithPackageManager(): List<AppEntry> = try {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        packageManager.queryIntentActivities(intent, 0)
+            .asSequence()
+            .filter { it.activityInfo.packageName != context.packageName }
+            .map { info ->
+                val component = ComponentName(info.activityInfo.packageName, info.activityInfo.name)
+                AppEntry(
+                    key = component.flattenToShortString(),
+                    label = runCatching { info.loadLabel(packageManager).toString() }
+                        .getOrNull().orEmpty()
+                        .ifBlank { info.activityInfo.packageName },
+                    packageName = info.activityInfo.packageName,
+                    componentName = component,
+                )
+            }
+            .distinctBy { it.key }
+            .sortedBy { it.label.lowercase() }
+            .toList()
+    } catch (error: Exception) {
+        Log.w(TAG, "The package manager did not answer", error)
+        emptyList()
+    }
+
+    /**
+     * The launchable apps, as the launcher service sees them. This is the way a
+     * launcher asks for the apps, and it keeps working on phones where the package
+     * manager stays quiet.
+     */
+    private fun readWithLauncherApps(): List<AppEntry> = try {
+        val launcherApps = context.getSystemService(LauncherApps::class.java)
+            ?: return emptyList()
+        launcherApps.getActivityList(null, Process.myUserHandle())
+            .asSequence()
+            .filter { it.componentName.packageName != context.packageName }
+            .map { info ->
+                AppEntry(
+                    key = info.componentName.flattenToShortString(),
+                    label = info.label?.toString().orEmpty()
+                        .ifBlank { info.componentName.packageName },
+                    packageName = info.componentName.packageName,
+                    componentName = info.componentName,
+                )
+            }
+            .distinctBy { it.key }
+            .sortedBy { it.label.lowercase() }
+            .toList()
+    } catch (error: Exception) {
+        Log.w(TAG, "The launcher service did not answer", error)
+        emptyList()
     }
 
     /**
@@ -371,6 +419,8 @@ class AppRepository(private val context: Context) {
     }
 
     companion object {
+        /** The name that shows up in the log when something goes wrong. */
+        const val TAG = "GlassLauncher"
         private const val ICON_TARGET_DP = 64
 
         /** The app list is expensive to read, so it is cached until a package changes. */

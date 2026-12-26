@@ -7,6 +7,21 @@ object Changelog {
 
     /** The notes of the given version, newest first. */
     fun notesFor(version: String): List<String> = when (version) {
+        "2.14" -> listOf(
+            "The launcher no longer falls over when one small thing goes wrong.",
+            "If the apps cannot be read, the screen now says why instead of just failing.",
+            "A second way to read the installed apps, for phones that keep the first one quiet.",
+        )
+        "2.13" -> listOf(
+            "The icons buzz when you pick them up, if you want them to.",
+            "Left handed mode: the dock moves to the right edge.",
+            "One handed mode: the icons move down into thumb reach.",
+            "Apps of the hour and the apps you use most, in a row of their own.",
+            "The launcher follows the light and dark of the day.",
+            "A backup of the home screen every night, with a button to put it back.",
+            "A report of what went wrong, without anything personal in it.",
+            "Check for updates in the launcher and read what is new.",
+        )
         "2.12" -> listOf(
             "Fuzzy search: a few letters are enough to find an app.",
             "A letter rail in the app library to jump to an app.",
@@ -39,5 +54,5 @@ object Changelog {
     }
 
     /** The versions that have notes, newest first. */
-    val knownVersions: List<String> = listOf("2.12", "2.11", "2.10", "2.9")
+    val knownVersions: List<String> = listOf("2.14", "2.13", "2.12")
 }
