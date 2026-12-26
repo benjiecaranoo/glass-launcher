@@ -1132,7 +1132,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     companion object {
         /** Where the launcher looks for a newer version of itself. */
         private const val RELEASE_FEED =
-            "https://api.github.com/repos/benjiecaranoo/glass-launcher/releases/latest"
+            "https://raw.githubusercontent.com/benjiecaranoo/glass-launcher/main/latest.json"
 
         /** The folder grid is four columns wide. */
         private const val FOLDER_COLUMNS = 4
