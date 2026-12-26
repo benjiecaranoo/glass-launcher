@@ -1,6 +1,7 @@
 package com.glasslauncher
 
 import com.glasslauncher.data.AppShortcut
+import com.glasslauncher.data.RecentApp
 import com.glasslauncher.data.Folder
 import com.glasslauncher.data.LauncherSettings
 import com.glasslauncher.data.LayoutSnapshots
@@ -32,6 +33,8 @@ data class LauncherUiState(
     val shortcuts: List<AppShortcut> = emptyList(),
     /** The apps that were opened last, the newest first. */
     val recentKeys: List<String> = emptyList(),
+    /** The apps that were opened last, with the time they were opened. */
+    val recentApps: List<RecentApp> = emptyList(),
     /** The group every app belongs to in the app library. */
     val libraryCategories: Map<String, String> = emptyMap(),
     /** The apps that fit the hour of the day. */

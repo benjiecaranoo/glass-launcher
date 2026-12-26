@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.glasslauncher.R
+import com.glasslauncher.ui.RecentsIcon
 import com.glasslauncher.ui.theme.LocalPalette
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
@@ -36,6 +37,8 @@ private val dateFormatter: DateTimeFormatter =
 fun ClockHeader(
     modifier: Modifier = Modifier,
     onOpenSettings: (() -> Unit)? = null,
+    /** Opens the app switcher, the apps that were opened last. */
+    onOpenRecents: (() -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     val now by produceState(initialValue = LocalDateTime.now()) {
@@ -64,6 +67,11 @@ fun ClockHeader(
                 style = MaterialTheme.typography.titleMedium,
                 color = palette.onWallpaperMuted,
             )
+        }
+        if (onOpenRecents != null) {
+            IconButton(onClick = onOpenRecents) {
+                RecentsIcon(tint = palette.onWallpaperMuted)
+            }
         }
         if (onOpenSettings != null) {
             IconButton(onClick = onOpenSettings) {

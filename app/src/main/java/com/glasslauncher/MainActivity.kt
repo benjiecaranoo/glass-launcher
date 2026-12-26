@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,6 +31,18 @@ class MainActivity : ComponentActivity() {
      * been in the background (another app was launched, then Home brought us back).
      */
     private val resetSignal = mutableIntStateOf(0)
+
+    /**
+     * Bumped when the recents button of the phone should open the app switcher
+     * of the launcher.
+     */
+    private val switcherSignal = mutableIntStateOf(0)
+
+    /** The key of the recents button, when the phone does not name it. */
+    private val keyCodeAppSwitchTarget = 293
+
+    /** The key of the window button, when the phone does not name it. */
+    private val keyCodeWindow = 464
     private var wasStopped = false
 
     /** The picture the user picks as the background of the home screen. */
@@ -135,6 +148,9 @@ class MainActivity : ComponentActivity() {
                 onMarkVersionSeen = { viewModel.markVersionSeen() },
                 onClearUpdate = { viewModel.clearUpdate() },
                 onPickSnapshot = { timestamp -> viewModel.restoreSnapshot(timestamp) },
+                switcherSignal = switcherSignal.intValue,
+                onForgetRecent = { key -> viewModel.forgetRecent(key) },
+                onClearRecents = { viewModel.clearRecents() },
             )
         }
     }
@@ -157,6 +173,19 @@ class MainActivity : ComponentActivity() {
         }
         crashHandler = handler
         Thread.setDefaultUncaughtExceptionHandler(handler)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // The recents button of the phone opens the app switcher of the
+        // launcher, the way a launcher is expected to behave.
+        if (keyCode == KeyEvent.KEYCODE_APP_SWITCH ||
+            keyCode == keyCodeAppSwitchTarget ||
+            keyCode == keyCodeWindow
+        ) {
+            switcherSignal.intValue++
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {

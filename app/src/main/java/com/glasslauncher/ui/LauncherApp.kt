@@ -154,9 +154,16 @@ fun LauncherApp(
     onClearUpdate: () -> Unit = {},
     /** Puts a saved home screen back. */
     onPickSnapshot: (Long) -> Unit = {},
+    /** Bumped when the recents button should open the app switcher. */
+    switcherSignal: Int = 0,
+    /** Forgets one app, so it leaves the app switcher. */
+    onForgetRecent: (String) -> Unit = {},
+    /** Forgets every app that was opened. */
+    onClearRecents: () -> Unit = {},
 ) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var switcherOpen by rememberSaveable { mutableStateOf(false) }
     var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
     var customShortcutOpen by rememberSaveable { mutableStateOf(false) }
     // The hour of the day, so the launcher can follow the light of the day.
@@ -176,6 +183,10 @@ fun LauncherApp(
     var showSnapshots by rememberSaveable { mutableStateOf(false) }
     var whatsNewShown by remember { mutableStateOf(false) }
     var shortcutEditorOpen by rememberSaveable { mutableStateOf(false) }
+    // The recents button of the phone opens the app switcher of the launcher.
+    LaunchedEffect(switcherSignal) {
+        if (switcherSignal > 0) switcherOpen = true
+    }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -303,6 +314,7 @@ fun LauncherApp(
                     else -> {
                         IosHome(
                             state = state,
+                            onOpenRecents = { switcherOpen = true },
                             onLaunch = launch,
                             onAppLongPress = { entry ->
                 selectedKey = entry.key
@@ -422,6 +434,23 @@ fun LauncherApp(
                             launch(entry)
                         },
                         onClose = { searchOpen = false },
+                    )
+                }
+
+                if (switcherOpen) {
+                    AppSwitcher(
+                        recentApps = state.recentApps,
+                        apps = state.apps,
+                        onLaunch = { entry ->
+                            switcherOpen = false
+                            launch(entry)
+                        },
+                        onForget = onForgetRecent,
+                        onClearAll = {
+                            onClearRecents()
+                            switcherOpen = false
+                        },
+                        onClose = { switcherOpen = false },
                     )
                 }
 
@@ -622,9 +651,10 @@ fun LauncherApp(
     BackHandler(
         enabled = selectedKey != null || settingsOpen || openFolderId != null ||
             searchOpen || diagnosticsOpen || customShortcutOpen || pairOpen ||
-            shortcutEditorOpen,
+            shortcutEditorOpen || switcherOpen,
     ) {
         when {
+            switcherOpen -> switcherOpen = false
             selectedKey != null -> selectedKey = null
             pairOpen -> pairOpen = false
             shortcutEditorOpen -> shortcutEditorOpen = false

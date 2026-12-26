@@ -166,6 +166,8 @@ fun IosHome(
     onOpenHomeSettings: () -> Unit,
     /** Opens the search overlay. */
     onOpenSearch: () -> Unit,
+    /** Opens the app switcher, the apps that were opened last. */
+    onOpenRecents: () -> Unit = {},
     /** Moves a whole home page to another place. */
     onMovePage: (Int, Int, Int) -> Unit = { _, _, _ -> },
     /** Dissolves a home page; its icons move to the end of the home screen. */
@@ -468,6 +470,17 @@ fun IosHome(
                     }
                 },
         )
+
+        // The button that opens the app switcher, top-left.
+        IconButton(
+            onClick = onOpenRecents,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .systemBarsPadding()
+                .padding(4.dp),
+        ) {
+            RecentsIcon(tint = palette.onWallpaperMuted)
+        }
 
         // Settings gear, top-right (over the status bar inset).
         IconButton(
