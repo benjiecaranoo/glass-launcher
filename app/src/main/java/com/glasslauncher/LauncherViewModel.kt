@@ -1,0 +1,611 @@
+package com.glasslauncher
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.glasslauncher.data.AppRepository
+import com.glasslauncher.data.AppShortcut
+import com.glasslauncher.data.CrashTracker
+import com.glasslauncher.data.Folder
+import com.glasslauncher.data.FolderStore
+import com.glasslauncher.data.HomeFolders
+import com.glasslauncher.data.HomeOrdering
+import com.glasslauncher.data.HomePages
+import com.glasslauncher.data.LabelStore
+import com.glasslauncher.data.LauncherSettings
+import com.glasslauncher.data.PinnedAppsStore
+import com.glasslauncher.data.SettingsStore
+import com.glasslauncher.data.isSocialApp
+import com.glasslauncher.model.AppEntry
+import com.glasslauncher.model.MoveDirection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class LauncherViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = AppRepository(application)
+    private val pinnedStore = PinnedAppsStore(application)
+    private val settingsStore = SettingsStore(application)
+    private val folderStore = FolderStore(application)
+    private val labelStore = LabelStore(application)
+    private val crashTracker = CrashTracker(application)
+
+    private var preloadJob: Job? = null
+
+    val iconCache get() = repository.iconCache
+
+    private val _state = MutableStateFlow(
+        LauncherUiState(
+            settings = settingsStore.load(),
+            safeMode = crashTracker.shouldStartSafeMode(),
+        )
+    )
+    val state: StateFlow<LauncherUiState> = _state.asStateFlow()
+
+    /** The quick actions the selected app publishes. */
+    private val _shortcuts = MutableStateFlow<List<AppShortcut>>(emptyList())
+    val shortcuts: StateFlow<List<AppShortcut>> = _shortcuts.asStateFlow()
+
+    /** The quick actions of every app that was opened, by package name. */
+    private val _shortcutCache = MutableStateFlow<Map<String, List<AppShortcut>>>(emptyMap())
+    val shortcutCache: StateFlow<Map<String, List<AppShortcut>>> = _shortcutCache.asStateFlow()
+
+    /** The action that can be taken back, if there is one. */
+    private val _undo = MutableStateFlow<UndoRequest?>(null)
+    val undo: StateFlow<UndoRequest?> = _undo.asStateFlow()
+
+    /**
+     * A snapshot of the home screen, taken before something was removed or hidden.
+     * Putting it back is what the undo button does.
+     */
+    private data class HomeSnapshot(
+        val pinnedKeys: List<String>,
+        val folders: List<Folder>,
+        val hiddenKeys: Set<String>,
+        val labels: Map<String, String>,
+    )
+
+    /** One thing that can be taken back. */
+    data class UndoRequest(val id: Long, val messageRes: Int)
+
+    private var undoSnapshot: HomeSnapshot? = null
+
+    init {
+        refresh()
+    }
+
+    /** Called on every resume so installs and uninstalls show up immediately. */
+    fun refresh() {
+        viewModelScope.launch {
+            try {
+                val rawApps = repository.loadApps()
+                // A name the user gave an app wins over the name the system gave it.
+                val customLabels = labelStore.load()
+                val apps = rawApps.map { entry ->
+                    val label = HomeFolders.labelFor(customLabels, entry.packageName, entry.label)
+                    if (label == entry.label) entry else entry.copy(label = label)
+                }
+                val folders = folderStore.load()
+                val inFolders = folders.flatMap { it.memberKeys }.toSet()
+                var saved = pinnedStore.load()
+                if (!pinnedStore.isPinsInitialized() && apps.isNotEmpty()) {
+                    saved = apps.filter { it.key !in inFolders }.take(INITIAL_PINS).map { it.key }
+                    pinnedStore.save(saved)
+                    pinnedStore.markPinsInitialized()
+                }
+                val settings = settingsStore.load()
+                val pinned = socialsFirst(apps, resolvePins(saved, apps, folders), settings, inFolders)
+                if (pinned.map { it.key } != saved) pinnedStore.save(pinned.map { it.key })
+                val hidden = settingsStore.loadHidden().filter { key -> apps.any { it.key == key } }.toSet()
+                val dockKeys = pinnedStore.loadDock()
+                val dock = resolveDock(apps, pinned, dockKeys, settings)
+                val next = LauncherUiState(
+                    apps = apps,
+                    pinned = pinned,
+                    pinnedKeys = pinned.mapTo(mutableSetOf()) { entry -> entry.key },
+                    hiddenKeys = hidden,
+                    dock = dock,
+                    dockKeys = dock.map { entry -> entry.key },
+                    folders = folders,
+                    settings = settings,
+                    isLoading = false,
+                    safeMode = _state.value.safeMode,
+                    crashCount = crashTracker.crashCount(),
+                    lastCrashAt = crashTracker.lastCrashAt(),
+                    isDefaultLauncher = repository.isDefaultLauncher(),
+                )
+                // Nothing actually changed, so skip the update: returning home should not
+                // rebuild the whole home screen.
+                if (next != _state.value) _state.value = next
+                prewarmIcons(apps, pinned.take(HOME_VISIBLE) + dock)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                // The app list could not be read at all. Show the recovery screen
+                // instead of an empty home screen that looks like a bug.
+                _state.update { it.copy(isLoading = false, loadFailed = true) }
+            }
+        }
+    }
+
+    /** Retries reading the app list after a failure. */
+    fun retryLoad() = refresh()
+
+    /**
+     * Turns the saved home keys into the entries the grid draws. A folder is not an
+     * app, so it becomes an entry of its own that carries the apps inside it.
+     */
+    private fun resolvePins(
+        savedKeys: List<String>,
+        apps: List<AppEntry>,
+        folders: List<Folder>,
+    ): List<AppEntry> = savedKeys.mapNotNull { key ->
+        if (Folder.isFolderKey(key)) {
+            val folder = folders.firstOrNull { it.id == Folder.idOf(key) }
+            if (folder == null) return@mapNotNull null
+            AppEntry(
+                key = key,
+                label = folder.name,
+                packageName = "",
+                componentName = ComponentName("folder", folder.id),
+                isFolder = true,
+                folderMembers = folder.memberKeys.mapNotNull { memberKey ->
+                    apps.firstOrNull { it.key == memberKey }
+                },
+            )
+        } else {
+            apps.firstOrNull { it.key == key }
+        }
+    }
+
+    /**
+     * Wipes the home layout, the dock, the hidden apps, the folders, the custom names
+     * and the settings, and clears the crash counter. The launcher comes back exactly
+     * as it was after the first install.
+     */
+    fun resetLauncher() {
+        pinnedStore.clear()
+        settingsStore.clear()
+        folderStore.clear()
+        labelStore.clear()
+        crashTracker.clearCrashes()
+        _state.value = LauncherUiState(settings = settingsStore.load(), safeMode = false)
+        toast(R.string.settings_reset_done)
+        refresh()
+    }
+
+    /** Leaves safe mode and goes back to the full launcher. */
+    fun exitSafeMode() {
+        crashTracker.clearCrashes()
+        _state.update { it.copy(safeMode = false) }
+    }
+
+    /** Called when the launcher managed to stay up for a while. */
+    fun noteStableStart() {
+        crashTracker.noteSuccessfulStart()
+    }
+
+    /** Puts the app into a new folder, which takes the app's place on the grid. */
+    fun createFolder(app: AppEntry, name: String) {
+        val folderName = cleanName(name).ifBlank { app.label }
+        val id = "f" + System.currentTimeMillis()
+        folderStore.save(HomeFolders.create(_state.value.folders, id, folderName, app.key))
+        val keys = HomeFolders.placeInPins(
+            _state.value.pinned.map { it.key },
+            app.key,
+            Folder.keyOf(id),
+        )
+        pinnedStore.save(keys)
+        toast(R.string.folder_created)
+        refresh()
+    }
+
+    /** Moves the app into an existing folder. */
+    fun moveToFolder(folderId: String, app: AppEntry) {
+        captureUndo(R.string.undo_moved_to_folder)
+        folderStore.save(HomeFolders.move(_state.value.folders, folderId, app.key))
+        val keys = HomeFolders.takeOutOfPins(
+            _state.value.pinned.map { it.key },
+            app.key,
+            Folder.keyOf(folderId),
+        )
+        pinnedStore.save(keys)
+        toast(R.string.folder_moved)
+        refresh()
+    }
+
+    /** Takes the app out of the folder and puts it back on the home screen. */
+    fun removeFromFolder(folderId: String, app: AppEntry) {
+        captureUndo(R.string.undo_removed_from_folder)
+        folderStore.save(HomeFolders.remove(_state.value.folders, folderId, app.key))
+        val keys = HomeFolders.putBackInPins(_state.value.pinned.map { it.key }, app.key)
+        pinnedStore.save(keys)
+        refresh()
+    }
+
+    fun renameFolder(folderId: String, name: String) {
+        val clean = cleanName(name)
+        if (clean.isBlank()) return
+        folderStore.save(HomeFolders.rename(_state.value.folders, folderId, clean))
+        refresh()
+    }
+
+    /** Deletes the folder; the apps inside it go back to the home screen. */
+    fun deleteFolder(folderId: String) {
+        val folder = _state.value.folders.firstOrNull { it.id == folderId } ?: return
+        captureUndo(R.string.undo_folder_deleted)
+        folderStore.save(HomeFolders.delete(_state.value.folders, folderId))
+        val keys = HomeFolders.putBackInPins(
+            _state.value.pinned.map { it.key }.filter { it != Folder.keyOf(folderId) },
+            *folder.memberKeys.toTypedArray(),
+        )
+        pinnedStore.save(keys)
+        toast(R.string.folder_deleted)
+        refresh()
+    }
+
+    /** Gives the app a name of its own on the home screen. */
+    fun renameApp(app: AppEntry, name: String) {
+        val clean = cleanName(name)
+        if (clean.isBlank()) return
+        labelStore.save(HomeFolders.withLabel(labelStore.load(), app.packageName, clean))
+        toast(R.string.name_changed)
+        refresh()
+    }
+
+    /** Puts the app back to the name the system gave it. */
+    fun resetAppLabel(app: AppEntry) {
+        labelStore.save(HomeFolders.withoutLabel(labelStore.load(), app.packageName))
+        refresh()
+    }
+
+    /**
+     * Takes the app off the home screen. A folder is deleted with it, and its apps
+     * go back to the grid.
+     */
+    fun removeFromHome(entry: AppEntry) {
+        if (entry.isFolder) {
+            deleteFolder(Folder.idOf(entry.key))
+            return
+        }
+        captureUndo(R.string.undo_removed_from_home)
+        val keys = _state.value.pinned.map { it.key }.filter { it != entry.key }
+        pinnedStore.save(keys)
+        refresh()
+    }
+
+    /**
+     * Remembers the home screen as it is now, so a destructive action can be taken
+     * back with one tap.
+     */
+    private fun captureUndo(messageRes: Int) {
+        undoSnapshot = HomeSnapshot(
+            pinnedKeys = _state.value.pinned.map { it.key },
+            folders = _state.value.folders,
+            hiddenKeys = _state.value.hiddenKeys,
+            labels = labelStore.load(),
+        )
+        _undo.value = UndoRequest(System.currentTimeMillis(), messageRes)
+    }
+
+    /** Puts the home screen back the way it was before the last destructive action. */
+    fun undo() {
+        val snapshot = undoSnapshot ?: return
+        undoSnapshot = null
+        _undo.value = null
+        pinnedStore.save(snapshot.pinnedKeys)
+        folderStore.save(snapshot.folders)
+        settingsStore.saveHidden(snapshot.hiddenKeys)
+        labelStore.save(snapshot.labels)
+        toast(R.string.undo_done)
+        refresh()
+    }
+
+    /** Forgets the pending undo, for example when the snackbar ran out of time. */
+    fun clearUndo() {
+        undoSnapshot = null
+        _undo.value = null
+    }
+
+    /**
+     * Moves a whole home page to another place, the way iOS lets you drag a page in
+     * edit mode. The icons inside the page keep their order.
+     */
+    fun reorderPages(from: Int, to: Int, pageSize: Int) {
+        val keys = _state.value.pinned.map { it.key }
+        val reordered = HomePages.movePage(keys, pageSize, from, to)
+        if (reordered == keys) return
+        pinnedStore.save(reordered)
+        refresh()
+    }
+
+    /**
+     * Dissolves a home page: its icons move to the end of the home screen, so no icon
+     * is lost. The page itself is gone.
+     */
+    fun dissolvePage(page: Int, pageSize: Int) {
+        val keys = _state.value.pinned.map { it.key }
+        val changed = HomePages.dissolvePage(keys, pageSize, page)
+        if (changed == keys) return
+        captureUndo(R.string.undo_page_removed)
+        pinnedStore.save(changed)
+        refresh()
+    }
+
+    /**
+     * Moves an app inside a folder, for the screen reader actions. The folder grid
+     * is four columns wide.
+     */
+    fun moveInFolder(folderId: String, key: String, direction: MoveDirection) {
+        val folders = _state.value.folders
+        val folder = folders.firstOrNull { it.id == folderId } ?: return
+        val index = folder.memberKeys.indexOfFirst { it == key }
+        if (index < 0) return
+        val reordered = HomeOrdering.moveWithin(folder.memberKeys, index, FOLDER_COLUMNS, direction)
+        if (reordered == folder.memberKeys) return
+        folderStore.save(
+            folders.map { if (it.id == folderId) it.copy(memberKeys = reordered) else it }
+        )
+        refresh()
+    }
+
+    private fun cleanName(name: String): String =
+        name.trim().replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
+
+    /**
+     * Decodes every icon in the background with bounded parallelism, so scrolling the
+     * drawer never has to decode on demand. Cached icons make later refreshes free.
+     */
+    private fun prewarmIcons(apps: List<AppEntry>, visible: List<AppEntry>) {
+        if (preloadJob?.isActive == true) return
+        preloadJob = viewModelScope.launch {
+            val dispatcher = Dispatchers.IO.limitedParallelism(ICON_PRELOAD_PARALLELISM)
+            // What is on screen right now comes first.
+            visible.forEach { entry ->
+                launch(dispatcher) { repository.loadIcon(entry) }
+            }
+            // The rest warms up in the background, so the app library opens instantly
+            // without the first frame paying for it.
+            delay(1200)
+            apps.forEach { entry ->
+                launch(dispatcher) { repository.loadIcon(entry) }
+            }
+        }
+    }
+
+    /**
+     * A custom dock is honoured first; missing slots are topped up from the auto-resolved
+     * app, so the dock always has exactly one entry per grid column.
+     */
+    private suspend fun resolveDock(
+        apps: List<AppEntry>,
+        pinned: List<AppEntry>,
+        savedKeys: List<String>,
+        settings: LauncherSettings,
+    ): List<AppEntry> {
+        val columns = settings.gridColumns
+        val auto = repository.dockApps(apps, pinned, columns)
+        if (savedKeys.isEmpty()) return auto
+
+        val byKey = apps.associateBy { it.key }
+        val curated = savedKeys.mapNotNull { byKey[it] }.distinct().toMutableList()
+        auto.forEach { candidate ->
+            if (curated.size < columns && curated.none { it.key == candidate.key }) {
+                curated.add(candidate)
+            }
+        }
+        return curated.take(columns)
+    }
+
+    /**
+     * Social media apps are always pinned and always sit at the front of the home
+     * screen, so page one starts with the apps you actually talk to people on. The
+     * order inside each group is untouched, so a manual drag still counts. Apps that
+     * live in a folder are left alone: they are already on the home screen.
+     */
+    private fun socialsFirst(
+        apps: List<AppEntry>,
+        pinned: List<AppEntry>,
+        settings: LauncherSettings,
+        inFolders: Set<String>,
+    ): List<AppEntry> {
+        if (!settings.keepSocialsFirst) return pinned
+        val pinnedKeys = pinned.mapTo(mutableSetOf()) { it.key }
+        val missing = apps.filter {
+            it.isSocialApp() && it.key !in pinnedKeys && it.key !in inFolders
+        }
+        return HomeOrdering.socialsFirst(pinned, missing) { it.isSocialApp() }
+    }
+
+    /** Persists a new home-grid order after a drag, or after sorting. */
+    fun reorderPins(order: List<AppEntry>) {
+        if (order.map { it.key } == _state.value.pinned.map { it.key }) return
+        pinnedStore.save(order.map { it.key })
+        _state.update {
+            it.copy(
+                pinned = order,
+                pinnedKeys = order.mapTo(mutableSetOf()) { entry -> entry.key },
+            )
+        }
+    }
+
+    fun sortPinsAlphabetically() {
+        val current = _state.value
+        val sorted = if (current.settings.keepSocialsFirst) {
+            // Social apps keep the front of the home screen; the rest is sorted A-Z.
+            val (socials, others) = current.pinned.partition { it.isSocialApp() }
+            socials + others.sortedBy { it.label.lowercase() }
+        } else {
+            current.pinned.sortedBy { it.label.lowercase() }
+        }
+        reorderPins(sorted)
+        toast(R.string.sorted_home)
+    }
+
+    /**
+     * Drops [entry] onto dock slot [slot]. If the app is already on the dock, the two
+     * slots swap instead of duplicating it.
+     */
+    fun setDockSlot(slot: Int, entry: AppEntry) {
+        val current = _state.value
+        val dock = HomeOrdering.dockSwap(current.dock, slot, entry) { a, b -> a.key == b.key }
+        if (dock == current.dock) return
+        pinnedStore.saveDock(dock.map { it.key })
+        _state.update {
+            it.copy(dock = dock, dockKeys = dock.map { app -> app.key })
+        }
+        toast(R.string.added_dock)
+    }
+
+    fun reorderDock(order: List<AppEntry>) {
+        if (order.map { it.key } == _state.value.dock.map { it.key }) return
+        pinnedStore.saveDock(order.map { it.key })
+        _state.update {
+            it.copy(dock = order, dockKeys = order.map { app -> app.key })
+        }
+    }
+
+    fun togglePin(entry: AppEntry) {
+        val current = _state.value
+        val adding = entry.key !in current.pinnedKeys
+        if (adding && current.pinned.size >= current.settings.maxPinned) {
+            toast(R.string.home_full)
+            return
+        }
+        val updated = if (adding) current.pinned + entry else current.pinned - entry
+        val ordered = socialsFirst(
+            current.apps,
+            updated,
+            current.settings,
+            current.folders.flatMap { it.memberKeys }.toSet(),
+        )
+        pinnedStore.save(ordered.map { it.key })
+        _state.update {
+            it.copy(
+                pinned = ordered,
+                pinnedKeys = ordered.mapTo(mutableSetOf()) { pinned -> pinned.key },
+            )
+        }
+        toast(if (adding) R.string.added_home else R.string.removed_home)
+    }
+
+    fun toggleHidden(entry: AppEntry) {
+        val current = _state.value
+        val hiding = entry.key !in current.hiddenKeys
+        val updated = if (hiding) current.hiddenKeys + entry.key else current.hiddenKeys - entry.key
+        if (hiding) captureUndo(R.string.undo_app_hidden)
+        settingsStore.saveHidden(updated)
+        _state.update { it.copy(hiddenKeys = updated) }
+        toast(if (hiding) R.string.app_hidden else R.string.app_unhidden)
+    }
+
+    fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
+        val updated = transform(_state.value.settings)
+        settingsStore.save(updated)
+        val current = _state.value
+        viewModelScope.launch {
+            val dock = resolveDock(current.apps, current.pinned, pinnedStore.loadDock(), updated)
+            // Switching the social-first setting re-sorts the home screen right away.
+            val ordered = socialsFirst(
+                current.apps,
+                current.pinned,
+                updated,
+                current.folders.flatMap { it.memberKeys }.toSet(),
+            )
+            if (ordered.map { it.key } != current.pinned.map { it.key }) {
+                pinnedStore.save(ordered.map { it.key })
+            }
+            _state.update {
+                it.copy(
+                    settings = updated,
+                    dock = dock,
+                    dockKeys = dock.map { app -> app.key },
+                    pinned = ordered,
+                    pinnedKeys = ordered.mapTo(mutableSetOf()) { entry -> entry.key },
+                )
+            }
+        }
+    }
+
+    fun launch(entry: AppEntry) = repository.launch(entry)
+
+    fun openAppInfo(entry: AppEntry) = repository.openAppInfo(entry)
+
+    fun uninstall(entry: AppEntry) = repository.uninstall(entry)
+
+    suspend fun loadIcon(entry: AppEntry): ImageBitmap? = repository.loadIcon(entry)
+
+    /**
+     * Loads the shortcuts the app publishes, so the long-press menu can offer them
+     * the way iOS offers quick actions.
+     */
+    fun loadShortcuts(packageName: String) {
+        viewModelScope.launch {
+            val loaded = if (packageName.isEmpty()) {
+                emptyList()
+            } else {
+                repository.loadShortcuts(packageName)
+            }
+            _shortcuts.value = loaded
+            if (packageName.isNotEmpty()) {
+                _shortcutCache.update { it + (packageName to loaded) }
+            }
+            _state.update { it.copy(shortcuts = loaded) }
+        }
+    }
+
+    /** Starts a shortcut of an app. */
+    fun launchShortcut(shortcut: AppShortcut) {
+        val intent = shortcut.intent ?: return
+        runCatching {
+            getApplication<Application>()
+                .startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    /**
+     * Moves an icon on the home screen by a number of slots. This is what the
+     * TalkBack actions use, so the grid can be rearranged without a drag.
+     */
+    fun moveHome(entry: AppEntry, direction: MoveDirection) {
+        val snapshot = _state.value
+        val current = snapshot.pinned
+        val from = current.indexOfFirst { it.key == entry.key }
+        if (from < 0 || current.size < 2) return
+        val columns = snapshot.settings.gridColumns.coerceAtLeast(1)
+        val reordered = HomeOrdering.moveWithin(current, from, columns, direction)
+        if (reordered == current) return
+        pinnedStore.save(reordered.map { it.key })
+        _state.update {
+            it.copy(
+                pinned = reordered,
+                pinnedKeys = reordered.mapTo(mutableSetOf()) { item -> item.key },
+            )
+        }
+    }
+
+    private fun toast(resId: Int) {
+        Toast.makeText(getApplication(), resId, Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        /** The folder grid is four columns wide. */
+        private const val FOLDER_COLUMNS = 4
+        private const val ICON_PRELOAD_PARALLELISM = 4
+        /** How many home icons are decoded up front, because they are on screen. */
+        private const val HOME_VISIBLE = 20
+        /** How many apps fill the home screen on the very first start. */
+        private const val INITIAL_PINS = 60
+    }
+}

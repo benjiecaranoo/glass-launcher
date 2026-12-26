@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Glass Launcher</string>
+    <string name="search_apps">Search</string>
+    <string name="open_search">Open search</string>
+    <string name="app_library">App Library</string>
+    <string name="empty_home">Long-press an app to add it to your home screen</string>
+    <string name="set_default">Set as default launcher</string>
+    <string name="open_drawer">Open app drawer</string>
+    <string name="close_drawer">Close app drawer</string>
+    <string name="clear_search">Clear search</string>
+    <string name="drawer_empty">No apps match that search</string>
+    <string name="added_home">Added to home screen</string>
+    <string name="removed_home">Removed from home screen</string>
+    <string name="home_full">Home screen is full</string>
+    <string name="app_hidden">App hidden</string>
+    <string name="app_unhidden">App restored</string>
+    <string name="added_dock">Set on dock</string>
+    <string name="sorted_home">Home screen sorted A–Z</string>
+
+    <string name="settings_open">Open settings</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_light_theme">Light theme</string>
+    <string name="settings_show_clock">Show clock</string>
+    <string name="settings_show_labels">Show app labels</string>
+    <string name="settings_grid">Layout</string>
+    <string name="settings_columns">Columns</string>
+    <string name="settings_icon_size">Icon size</string>
+    <string name="settings_hidden_apps">Hidden apps</string>
+    <string name="settings_no_hidden">No hidden apps. Long-press an app to hide it.</string>
+    <string name="settings_sort_home">Sort home apps A–Z</string>
+    <string name="settings_social_first">Social apps on page one</string>
+    <string name="settings_social_first_hint">Social media apps stay pinned and are placed at the front of the home screen.</string>
+    <string name="size_small">Small</string>
+    <string name="size_medium">Medium</string>
+    <string name="size_large">Large</string>
+    <string name="back">Back</string>
+
+    <string name="action_add_home">Add to home screen</string>
+    <string name="action_remove_home">Remove from home screen</string>
+    <string name="action_hide">Hide from App Library</string>
+    <string name="action_unhide">Unhide</string>
+    <string name="action_app_info">App info</string>
+    <string name="action_uninstall">Uninstall</string>
+
+    <!-- Crash fallback: shown after the launcher crashed a few times in a row. -->
+    <string name="safe_mode_title">Safe mode</string>
+    <string name="safe_mode_hint">The launcher crashed repeatedly, so it is running in a stripped down mode. Your apps still work.</string>
+    <string name="safe_mode_exit">Try the full launcher</string>
+    <string name="load_failed_title">Could not load your apps</string>
+    <string name="load_failed_hint">The launcher could not read the installed apps. Try again, or reset the launcher.</string>
+    <string name="load_failed_retry">Try again</string>
+
+    <!-- Maintenance -->
+    <string name="settings_reset_launcher">Reset launcher</string>
+    <string name="settings_reset_launcher_hint">Clears your home screen, dock, hidden apps and settings.</string>
+    <string name="settings_reset_launcher_confirm">This wipes your home screen, your dock, the hidden apps and all settings. Everything goes back to how it looked right after the first install.</string>
+    <string name="settings_reset_confirm">Reset</string>
+    <string name="settings_reset_done">Launcher reset</string>
+
+    <!-- Accessibility -->
+    <string name="a11y_open">Open</string>
+    <string name="a11y_move">Move</string>
+
+    <!-- Folders and custom names -->
+    <string name="action_rename_app">Rename</string>
+    <string name="action_reset_name">Reset name</string>
+    <string name="action_new_folder">Put in a new folder</string>
+    <string name="action_move_to_folder">Move to %1$s</string>
+    <string name="action_open_folder">Open folder</string>
+    <string name="action_rename_folder">Rename folder</string>
+    <string name="action_delete_folder">Delete folder</string>
+    <string name="action_remove_from_folder">Remove from folder</string>
+    <string name="action_save">Save</string>
+    <string name="action_create">Create</string>
+    <string name="folder_new_title">New folder</string>
+    <string name="folder_rename_title">Rename folder</string>
+    <string name="folder_name_hint">Folder name</string>
+    <string name="folder_empty">This folder is empty</string>
+    <string name="app_rename_title">Rename app</string>
+    <string name="app_name_hint">New name</string>
+    <string name="folder_created">Folder created</string>
+    <string name="folder_moved">Moved into the folder</string>
+    <string name="folder_deleted">Folder deleted</string>
+    <string name="name_changed">Name changed</string>
+    <string name="settings_badges">Notification badges</string>
+    <string name="settings_badges_hint">Shows how many notifications each app has. Android asks for notification access when you turn it on.</string>
+    <!-- Quick actions, accessibility and diagnostics -->
+    <string name="a11y_move_up">Move up</string>
+    <string name="a11y_move_down">Move down</string>
+    <string name="a11y_move_left">Move left</string>
+    <string name="a11y_move_right">Move right</string>
+    <string name="a11y_remove_from_folder">Remove from folder</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_version">App version</string>
+    <string name="diagnostics_apps">Apps loaded</string>
+    <string name="diagnostics_home">Icons on the home screen</string>
+    <string name="diagnostics_folders">Folders</string>
+    <string name="diagnostics_crashes">Crashes counted</string>
+    <string name="diagnostics_last_crash">Last crash</string>
+    <string name="diagnostics_never">Never</string>
+    <string name="diagnostics_notifications">Notification access</string>
+    <string name="diagnostics_granted">Granted</string>
+    <string name="diagnostics_not_granted">Not granted</string>
+    <string name="search_hint">Search apps</string>
+    <string name="settings_diagnostics_open">Open diagnostics</string>
+    <string name="settings_recents">Recents button</string>
+    <string name="settings_recents_hint">Some phones (realme) hide the recents button when a third party launcher is set. Turn on the accessibility service to open recent apps from the launcher.</string>
+    <string name="accessibility_service_description">Lets the launcher open the recent apps screen on phones that hide it. It never reads what is on the screen.</string>
+    <string name="undo">Undo</string>
+    <string name="undo_done">Change undone</string>
+    <string name="undo_moved_to_folder">Moved into the folder</string>
+    <string name="undo_removed_from_folder">Taken out of the folder</string>
+    <string name="undo_folder_deleted">Folder deleted</string>
+    <string name="undo_removed_from_home">Taken off the home screen</string>
+    <string name="undo_app_hidden">App hidden</string>
+    <string name="undo_page_removed">Page removed</string>
+    <string name="action_more">More</string>
+</resources>

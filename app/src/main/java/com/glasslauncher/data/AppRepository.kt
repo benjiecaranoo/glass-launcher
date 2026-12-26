@@ -1,0 +1,231 @@
+package com.glasslauncher.data
+
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.glasslauncher.model.AppEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Reads launchable apps from the package manager and caches their icons. */
+class AppRepository(private val context: Context) {
+
+    private val packageManager: PackageManager = context.packageManager
+
+    /**
+     * Icon decoding is CPU heavy, so every decode (tile or prewarm) shares this small
+     * pool. Without it a screen full of tiles starts dozens of decodes at once and the
+     * launcher stutters on the way in.
+     */
+    private val decodeDispatcher = Dispatchers.IO.limitedParallelism(3)
+
+    init {
+        // An install, an update or a removal invalidates the cached app list. The
+        // receiver is registered once per process, not once per launcher instance.
+        if (!receiverRegistered) {
+            receiverRegistered = true
+            ContextCompat.registerReceiver(
+                context.applicationContext,
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context?, intent: Intent?) {
+                        cachedApps = emptyList()
+                    }
+                },
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_PACKAGE_ADDED)
+                    addAction(Intent.ACTION_PACKAGE_REMOVED)
+                    addAction(Intent.ACTION_PACKAGE_REPLACED)
+                    addAction(Intent.ACTION_PACKAGE_CHANGED)
+                },
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+    }
+
+    /**
+     * Snapshot-state map: each tile subscribes only to its own key, so a newly decoded
+     * icon recomposes exactly one tile instead of the whole grid.
+     */
+    val iconCache = mutableStateMapOf<String, ImageBitmap>()
+
+    private val iconSizePx: Int =
+        (ICON_TARGET_DP * context.resources.displayMetrics.density).toInt().coerceAtLeast(96)
+
+    suspend fun loadApps(): List<AppEntry> {
+        // Reading the package manager is slow, and pressing Home should not wait for
+        // it: the cached list is reused until a package is added, changed or removed.
+        cachedApps.takeIf { it.isNotEmpty() }?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            packageManager.queryIntentActivities(intent, 0)
+                .asSequence()
+                .filter { it.activityInfo.packageName != context.packageName }
+                .map { info ->
+                    val component = ComponentName(info.activityInfo.packageName, info.activityInfo.name)
+                    AppEntry(
+                        key = component.flattenToShortString(),
+                        label = info.loadLabel(packageManager).toString()
+                            .ifBlank { info.activityInfo.packageName },
+                        packageName = info.activityInfo.packageName,
+                        componentName = component,
+                    )
+                }
+                .distinctBy { it.key }
+                .sortedBy { it.label.lowercase() }
+                .toList()
+        }.also { cachedApps = it }
+    }
+
+    /**
+     * Icons are decoded once, downscaled to the largest size the launcher ever draws,
+     * and kept in memory. Small bitmaps mean smooth drawer scrolling and far less GC.
+     */
+    suspend fun loadIcon(entry: AppEntry): ImageBitmap? = withContext(decodeDispatcher) {
+        // A folder is not an app: it has no icon to look up.
+        if (entry.isFolder) return@withContext null
+        iconCache[entry.key]?.let { return@withContext it }
+        // Double-checked: two tiles can race on the same app.
+        val drawable = runCatching {
+            packageManager.getActivityIcon(entry.componentName)
+        }.getOrNull() ?: return@withContext null
+        val bitmap = drawable.toImageBitmap(iconSizePx)
+        iconCache[entry.key] = bitmap
+        bitmap
+    }
+
+    /**
+     * The shortcuts an app publishes for launchers, for example WhatsApp's
+     * "New chat". Android only hands them to the default launcher.
+     */
+    suspend fun loadShortcuts(packageName: String): List<AppShortcut> = withContext(Dispatchers.IO) {
+        val manager = context.getSystemService(ShortcutManager::class.java)
+            ?: return@withContext emptyList()
+        // Only the default launcher may read the shortcuts of other apps, and only
+        // from Android 11 on. Before that there is no public way to ask for them.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@withContext emptyList()
+        val flags = ShortcutManager.FLAG_MATCH_DYNAMIC or
+            ShortcutManager.FLAG_MATCH_MANIFEST or
+            ShortcutManager.FLAG_MATCH_PINNED
+        val shortcuts = runCatching { manager.getShortcuts(flags) }.getOrNull()
+            ?: return@withContext emptyList()
+        shortcuts
+            .filter { it.intent?.component?.packageName == packageName }
+            .map { shortcut ->
+                AppShortcut(
+                    id = shortcut.id,
+                    label = shortcut.shortLabel?.toString().orEmpty(),
+                    longLabel = shortcut.longLabel?.toString().orEmpty(),
+                    intent = shortcut.intent,
+                    packageName = packageName,
+                )
+            }
+            .filter { it.label.isNotEmpty() && it.intent != null }
+    }
+
+    fun launch(entry: AppEntry) {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            component = entry.componentName
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openAppInfo(entry: AppEntry) {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", entry.packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun uninstall(entry: AppEntry) {
+        val intent = Intent(
+            Intent.ACTION_DELETE,
+            Uri.fromParts("package", entry.packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun isDefaultLauncher(): Boolean {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val resolved = runCatching {
+            packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrNull()
+        return resolved?.activityInfo?.packageName == context.packageName
+    }
+
+    /**
+     * Auto dock = the system default phone / messages / browser / camera apps when they
+     * exist, topped up with the first pinned apps and then alphabetical order, so the
+     * dock always holds exactly [count] apps (one per grid column).
+     */
+    suspend fun dockApps(
+        apps: List<AppEntry>,
+        pinned: List<AppEntry>,
+        count: Int,
+    ): List<AppEntry> =
+        withContext(Dispatchers.IO) {
+            if (apps.isEmpty() || count <= 0) return@withContext emptyList()
+
+            val byPackage = apps.groupBy { it.packageName }
+            val preferred = listOf(
+                Intent(Intent.ACTION_DIAL),
+                Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")),
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")),
+                Intent(MediaStore.ACTION_IMAGE_CAPTURE),
+            ).mapNotNull { intent ->
+                runCatching { packageManager.resolveActivity(intent, 0) }
+                    .getOrNull()
+                    ?.activityInfo
+                    ?.packageName
+            }
+
+            val picked = LinkedHashSet<AppEntry>()
+            preferred.forEach { pkg -> byPackage[pkg]?.firstOrNull()?.let(picked::add) }
+            pinned.forEach { entry -> if (picked.size < count) picked.add(entry) }
+            apps.forEach { entry -> if (picked.size < count) picked.add(entry) }
+            picked.take(count)
+        }
+
+    private fun Drawable.toImageBitmap(targetPx: Int): ImageBitmap {
+        val source = constantState?.newDrawable()?.mutate() ?: this
+        val existing = (source as? BitmapDrawable)?.bitmap
+        if (existing != null) {
+            val scaled = Bitmap.createScaledBitmap(existing, targetPx, targetPx, true)
+            return scaled.asImageBitmap()
+        }
+        val bitmap = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        source.setBounds(0, 0, targetPx, targetPx)
+        source.draw(canvas)
+        return bitmap.asImageBitmap()
+    }
+
+    companion object {
+        private const val ICON_TARGET_DP = 64
+
+        /** The app list is expensive to read, so it is cached until a package changes. */
+        @Volatile
+        private var cachedApps: List<AppEntry> = emptyList()
+
+        /** The package receiver only has to exist once per process. */
+        private var receiverRegistered = false
+    }
+}
