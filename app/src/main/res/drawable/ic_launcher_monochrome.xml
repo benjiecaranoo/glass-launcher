@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The monochrome layer: the launcher tints this shape with the theme colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M39,34 h6 a5,5 0 0 1 5,5 v6 a5,5 0 0 1 -5,5 h-6 a5,5 0 0 1 -5,-5 v-6 a5,5 0 0 1 5,-5 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M63,34 h6 a5,5 0 0 1 5,5 v6 a5,5 0 0 1 -5,5 h-6 a5,5 0 0 1 -5,-5 v-6 a5,5 0 0 1 5,-5 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M39,58 h6 a5,5 0 0 1 5,5 v6 a5,5 0 0 1 -5,5 h-6 a5,5 0 0 1 -5,-5 v-6 a5,5 0 0 1 5,-5 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M63,58 h6 a5,5 0 0 1 5,5 v6 a5,5 0 0 1 -5,5 h-6 a5,5 0 0 1 -5,-5 v-6 a5,5 0 0 1 5,-5 z" />
+</vector>
