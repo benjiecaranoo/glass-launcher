@@ -27,6 +27,10 @@ data class LauncherUiState(
     val loadError: String = "",
     /** The reason of the last crash, so the launcher can say what happened. */
     val crashReason: String = "",
+    /** The place of the last crash. */
+    val crashTrace: String = "",
+    /** True when the launcher crashed since the last time the user read about it. */
+    val crashNotice: Boolean = false,
     /** The app that could not be opened. */
     val launchErrorApp: String = "",
     /** The reason the app could not be opened. */

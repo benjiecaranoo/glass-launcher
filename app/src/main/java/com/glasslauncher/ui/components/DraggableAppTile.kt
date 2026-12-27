@@ -30,6 +30,18 @@ import com.glasslauncher.model.AppEntry
 import com.glasslauncher.model.MoveDirection
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * A tap that opens an app. Nothing that happens here may take the launcher down,
+ * so a failure is caught here and the launcher stays alive.
+ */
+private fun safeClick(onClick: () -> Unit) {
+    try {
+        onClick()
+    } catch (error: Throwable) {
+        android.util.Log.e("Launcher", "The tap could not be handled", error)
+    }
+}
+
 /** Plain holder for the tile position, so it never touches the snapshot system. */
 private class TileOrigin {
     var value: Offset = Offset.Zero
@@ -105,7 +117,7 @@ fun DraggableAppTile(
                 contentDescription = entry.label
                 role = Role.Button
                 semanticsOnClick(label = openLabel) {
-                    onClick()
+                    safeClick(onClick)
                     true
                 }
                 semanticsOnLongClick(label = moveLabel) {
@@ -160,7 +172,7 @@ fun DraggableAppTile(
 
                     if (finishedBeforeTimeout != null) {
                         // Released or taken over before the long press: tap, or do nothing.
-                        if (outcome == 1) onClick()
+                        if (outcome == 1) safeClick(onClick)
                         return@awaitEachGesture
                     }
 

@@ -196,6 +196,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 crashCount = soft("read the crash counter", 0) { crashTracker.crashCount() },
                 lastCrashAt = soft("read the last crash", 0L) { crashTracker.lastCrashAt() },
                 crashReason = soft("read the crash reason", "") { crashTracker.lastCrashReason() },
+                crashTrace = soft("read the crash trace", "") { crashTracker.lastCrashTrace() },
+                crashNotice = soft("read the crash notice", false) { crashTracker.hasFreshCrash() },
                 recentKeys = soft("read the recent apps", emptyList<String>()) { launchStore.load() },
                 recentApps = soft("read the recent apps", emptyList<RecentApp>()) { launchStore.recentApps() },
                 libraryCategories = soft("read the categories", emptyMap<String, String>()) {
@@ -1141,18 +1143,31 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun launch(entry: AppEntry) {
-        // A second icon opens what it was made for.
-        val pair = pairFor(entry)
-        val reason = if (pair != null) {
-            repository.launchPair(pair)
-        } else {
-            repository.launch(entry)
+        // Nothing that happens while an app is opened may take the launcher down,
+        // so the whole way is guarded.
+        val reason = try {
+            // A second icon opens what it was made for.
+            val pair = pairFor(entry)
+            if (pair != null) {
+                repository.launchPair(pair)
+            } else {
+                repository.launch(entry)
+            }
+        } catch (error: Throwable) {
+            Log.e(TAG, "Could not open " + entry.label, error)
+            LoadError.describe(error)
         }
         // An app that does not open says so, instead of the launcher looking like
         // it did nothing.
         if (reason != null) {
             _state.update { it.copy(launchErrorApp = entry.label, launchError = reason) }
         }
+    }
+
+    /** The crash notice has been read, so it does not come back. */
+    fun clearCrashNotice() {
+        crashTracker.clearCrashNotice()
+        _state.update { it.copy(crashNotice = false) }
     }
 
     /** Forgets the failed start, so the message goes away. */

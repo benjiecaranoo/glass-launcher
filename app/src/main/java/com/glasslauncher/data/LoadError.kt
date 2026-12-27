@@ -13,4 +13,23 @@ object LoadError {
         val message = error.message?.trim().orEmpty().ifBlank { "no message" }
         return "$type: $message"
     }
+    /**
+     * The first lines of the stack trace, so the place of the crash is known. Only
+     * the place is kept, nothing about the user.
+     */
+    fun trace(error: Throwable, frames: Int = 6): String {
+        val text = StringBuilder()
+        var current: Throwable? = error
+        var count = 0
+        while (current != null && count < frames) {
+            for (element in current.stackTrace) {
+                if (count >= frames) break
+                text.append("at ").append(element).append('\n')
+                count++
+            }
+            current = current.cause
+        }
+        return text.toString().trim()
+    }
+
 }

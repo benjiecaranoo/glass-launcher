@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
                 onForgetRecent = { key -> viewModel.forgetRecent(key) },
                 onClearRecents = { viewModel.clearRecents() },
                 onClearLaunchError = { viewModel.clearLaunchError() },
+                onClearCrashNotice = { viewModel.clearCrashNotice() },
             )
         }
     }
