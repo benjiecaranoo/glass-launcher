@@ -12,6 +12,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -308,6 +310,10 @@ fun LauncherApp(
             LocalMoveHome provides onMoveHome,
             LocalPalette provides palette,
             LocalIconShape provides state.settings.iconShape,
+            // A screen that is not a Surface has no text colour of its own, so
+            // the colour of the theme is given here. Without it, every label
+            // that does not pick a colour is drawn in black.
+            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
         ) {
             Box(Modifier.fillMaxSize()) {
                 when {
