@@ -31,6 +31,13 @@ import kotlinx.coroutines.withContext
 class AppRepository(private val context: Context) {
 
     private val packageManager: PackageManager = context.packageManager
+
+    /**
+     * The screen of the launcher, while it is there. An app is started from it,
+     * so the app comes to the front the way the user expects.
+     */
+    @Volatile
+    var activityContext: Context? = null
     private val settings = SettingsStore(context)
 
     /** The intents of the quick actions that were read, so they can be started. */
@@ -273,25 +280,30 @@ class AppRepository(private val context: Context) {
         }.getOrDefault(emptySet())
     }
 
-    fun launch(entry: AppEntry) {
+    /**
+     * Starts an app. Returns null when it worked, or the reason it did not, so the
+     * launcher can say what happened instead of doing nothing at all.
+     */
+    fun launch(entry: AppEntry): String? {
         // A quick action the user made does its own thing.
         if (entry.customShortcutId != null) {
             val shortcut = customShortcutStore.load()
                 .firstOrNull { it.id == entry.customShortcutId }
-            if (shortcut != null) launchCustom(shortcut)
-            return
+            return if (shortcut != null) launchCustom(shortcut) else "The quick action is gone"
         }
         launchStore.record(entry.key)
         // A pinned quick action starts the shortcut, not the app.
         if (entry.shortcutId != null) {
             val shortcut = shortcutIntents[entry.shortcutId]
             if (shortcut != null) {
-                runCatching {
-                    context.startActivity(
+                val error = runCatching {
+                    start(
                         Intent(shortcut).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
-                }
-                return
+                }.exceptionOrNull()
+                if (error == null) return null
+                Log.w(TAG, "Could not start the quick action of " + entry.packageName, error)
+                // The quick action is gone, so the app itself is started instead.
             }
         }
         val intent = Intent(Intent.ACTION_MAIN).apply {
@@ -299,14 +311,42 @@ class AppRepository(private val context: Context) {
             component = entry.componentName
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         }
-        runCatching { context.startActivity(intent) }
+        val error = runCatching { start(intent) }.exceptionOrNull()
+        if (error == null) return null
+        Log.w(TAG, "Could not start " + entry.packageName, error)
+        // The icon can point at an activity that is gone, for example after the app
+        // changed it. The app itself is started instead, so the icon still works.
+        val fallback = runCatching {
+            packageManager.getLaunchIntentForPackage(entry.packageName)
+        }.getOrNull()
+        if (fallback != null) {
+            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val fallbackError = runCatching { start(fallback) }.exceptionOrNull()
+            if (fallbackError == null) return null
+            Log.w(TAG, "Could not start " + entry.packageName + " either", fallbackError)
+            return LoadError.describe(fallbackError)
+        }
+        return LoadError.describe(error)
+    }
+
+    /**
+     * Starts an activity. The screen of the launcher is used when it is there, so the
+     * app comes to the front the way the user expects.
+     */
+    private fun start(intent: Intent) {
+        val from = activityContext ?: context
+        // Only the application context needs the flag that starts a new task.
+        if (from !is android.app.Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        from.startActivity(intent)
     }
 
     /**
      * Starts a second icon of an app: the app itself, one of its quick actions, or a
      * website.
      */
-    fun launchPair(pair: AppPair) {
+    fun launchPair(pair: AppPair): String? {
         val intent = when (val target = pair.target) {
             is AppPair.Target.App -> Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
@@ -315,16 +355,19 @@ class AppRepository(private val context: Context) {
             is AppPair.Target.Shortcut -> shortcutIntents[target.shortcutId]
                 ?.let { Intent(it) }
             is AppPair.Target.Website -> Intent(Intent.ACTION_VIEW, Uri.parse(target.url))
-        } ?: return
+        } ?: return "The shortcut is gone"
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        val error = runCatching { start(intent) }.exceptionOrNull()
+        if (error == null) return null
+        Log.w(TAG, "Could not start the second icon", error)
+        return LoadError.describe(error)
     }
 
     /**
      * Starts a quick action the user made: open a website, open a page of the system
      * settings, take a photo or call a number.
      */
-    fun launchCustom(shortcut: CustomShortcut) {
+    fun launchCustom(shortcut: CustomShortcut): String? {
         val intent = when (shortcut.kind) {
             CustomShortcut.Kind.WEBSITE ->
                 Intent(Intent.ACTION_VIEW, Uri.parse(shortcut.value))
@@ -334,7 +377,10 @@ class AppRepository(private val context: Context) {
                 Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + shortcut.value))
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        val error = runCatching { start(intent) }.exceptionOrNull()
+        if (error == null) return null
+        Log.w(TAG, "Could not start the quick action", error)
+        return LoadError.describe(error)
     }
 
     /** The pages of the system settings a quick action can open. */

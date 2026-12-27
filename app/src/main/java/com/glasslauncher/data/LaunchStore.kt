@@ -14,14 +14,16 @@ class LaunchStore(context: Context) {
     fun record(key: String) {
         if (key.isEmpty()) return
         val now = System.currentTimeMillis()
-        val stamps = stamps()
-        stamps.remove(key)
-        stamps[key] = now
-        while (stamps.size > MAX) {
-            val oldest = stamps.keys.last()
-            stamps.remove(oldest)
+        val old = stamps()
+        // The app that was opened comes first, the others keep their order.
+        val fresh = LinkedHashMap<String, Long>()
+        fresh[key] = now
+        old.forEach { (other, stamp) -> if (other != key) fresh[other] = stamp }
+        while (fresh.size > MAX) {
+            val oldest = fresh.keys.last()
+            fresh.remove(oldest)
         }
-        prefs.edit().putString(KEY, write(stamps)).commit()
+        prefs.edit().putString(KEY, write(fresh)).commit()
         val counts = counts().toMutableMap()
         counts[key] = (counts[key] ?: 0) + 1
         prefs.edit().putString(KEY_COUNTS, counts.entries.joinToString("\n") { it.key + "=" + it.value }).commit()

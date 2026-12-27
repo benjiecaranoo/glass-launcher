@@ -64,6 +64,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         installCrashHandler()
+        // The launcher starts apps from its own screen, so they come to the
+        // front the way the user expects.
+        viewModel.attachActivity(this)
         setContent {
             val state by viewModel.state.collectAsState()
             val undo by viewModel.undo.collectAsState()
@@ -151,6 +154,7 @@ class MainActivity : ComponentActivity() {
                 switcherSignal = switcherSignal.intValue,
                 onForgetRecent = { key -> viewModel.forgetRecent(key) },
                 onClearRecents = { viewModel.clearRecents() },
+                onClearLaunchError = { viewModel.clearLaunchError() },
             )
         }
     }
@@ -203,6 +207,11 @@ class MainActivity : ComponentActivity() {
             wasStopped = false
             resetSignal.intValue++
         }
+    }
+
+    override fun onDestroy() {
+        viewModel.detachActivity()
+        super.onDestroy()
     }
 
     override fun onStop() {

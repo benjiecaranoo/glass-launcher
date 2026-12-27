@@ -1,6 +1,7 @@
 package com.glasslauncher
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import android.content.ComponentName
 import android.content.Intent
@@ -1142,11 +1143,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun launch(entry: AppEntry) {
         // A second icon opens what it was made for.
         val pair = pairFor(entry)
-        if (pair != null) {
+        val reason = if (pair != null) {
             repository.launchPair(pair)
-            return
+        } else {
+            repository.launch(entry)
         }
-        repository.launch(entry)
+        // An app that does not open says so, instead of the launcher looking like
+        // it did nothing.
+        if (reason != null) {
+            _state.update { it.copy(launchErrorApp = entry.label, launchError = reason) }
+        }
+    }
+
+    /** Forgets the failed start, so the message goes away. */
+    fun clearLaunchError() {
+        _state.update { it.copy(launchError = "", launchErrorApp = "") }
+    }
+
+    /**
+     * The screen of the launcher, so an app is started from it and comes to the
+     * front the way the user expects.
+     */
+    fun attachActivity(context: Context) {
+        repository.activityContext = context
+    }
+
+    /** The screen is gone again. */
+    fun detachActivity() {
+        repository.activityContext = null
     }
 
     fun openAppInfo(entry: AppEntry) = repository.openAppInfo(entry)
