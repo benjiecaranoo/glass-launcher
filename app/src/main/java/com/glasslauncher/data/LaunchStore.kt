@@ -14,7 +14,7 @@ class LaunchStore(context: Context) {
     fun record(key: String) {
         if (key.isEmpty()) return
         val now = System.currentTimeMillis()
-        val old = stamps()
+        val old = parseStamps(prefs.getString(KEY, "").orEmpty())
         // The app that was opened comes first, the others keep their order.
         val fresh = LinkedHashMap<String, Long>()
         fresh[key] = now
@@ -23,27 +23,29 @@ class LaunchStore(context: Context) {
             val oldest = fresh.keys.last()
             fresh.remove(oldest)
         }
-        prefs.edit().putString(KEY, write(fresh)).commit()
+        prefs.edit().putString(KEY, writeStamps(fresh)).commit()
         val counts = counts().toMutableMap()
         counts[key] = (counts[key] ?: 0) + 1
-        prefs.edit().putString(KEY_COUNTS, counts.entries.joinToString("\n") { it.key + "=" + it.value }).commit()
+        prefs.edit().putString(KEY_COUNTS, writeCounts(counts)).commit()
     }
 
     /** The apps that were opened last, the newest first. */
-    fun load(): List<String> = stamps().keys.toList()
+    fun load(): List<String> = parseStamps(prefs.getString(KEY, "").orEmpty()).keys.toList()
 
     /**
      * The apps that were opened last, with the time they were opened. The app
      * switcher shows them as cards.
      */
     fun recentApps(limit: Int = MAX): List<RecentApp> =
-        stamps().entries.take(limit).map { RecentApp(it.key, it.value) }
+        parseStamps(prefs.getString(KEY, "").orEmpty())
+            .entries.take(limit)
+            .map { RecentApp(it.key, it.value) }
 
     /** Forgets one app, so it leaves the app switcher. */
     fun remove(key: String) {
-        val stamps = stamps()
+        val stamps = parseStamps(prefs.getString(KEY, "").orEmpty())
         if (stamps.remove(key) == null) return
-        prefs.edit().putString(KEY, write(stamps)).commit()
+        prefs.edit().putString(KEY, writeStamps(stamps)).commit()
     }
 
     /**
@@ -55,16 +57,7 @@ class LaunchStore(context: Context) {
     }
 
     /** How often every app was opened. */
-    fun counts(): Map<String, Int> = prefs.getString(KEY_COUNTS, "")
-        .orEmpty()
-        .split('\n')
-        .mapNotNull { line ->
-            val parts = line.trim().split('=')
-            if (parts.size != 2) null
-            val count = parts[1].toIntOrNull() ?: return@mapNotNull null
-            parts[0] to count
-        }
-        .toMap()
+    fun counts(): Map<String, Int> = parseCounts(prefs.getString(KEY_COUNTS, "").orEmpty())
 
     /** The apps that were opened most, the busiest first. */
     fun mostUsed(limit: Int = 6): List<String> = counts()
@@ -77,35 +70,51 @@ class LaunchStore(context: Context) {
         prefs.edit().remove(KEY).remove(KEY_COUNTS).commit()
     }
 
-    /**
-     * The apps that were opened last with the time of the opening. A line without a
-     * time comes from an older version of the launcher and simply has no time.
-     */
-    private fun stamps(): LinkedHashMap<String, Long> {
-        val result = LinkedHashMap<String, Long>()
-        prefs.getString(KEY, "")
-            .orEmpty()
-            .split('\n')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .forEach { line ->
-                val parts = line.split(TAB)
-                val key = parts[0]
-                if (key.isEmpty()) return@forEach
-                result[key] = parts.getOrNull(1)?.toLongOrNull() ?: 0L
-            }
-        return result
-    }
+    companion object {
+        private const val PREFS_NAME = "glass_launcher_recent"
+        private const val KEY = "recent_apps"
+        private const val KEY_COUNTS = "launch_counts"
+        private const val TAB = "\t"
+        private const val MAX = 24
 
-    /** The list as it is written down. */
-    private fun write(stamps: LinkedHashMap<String, Long>): String =
-        stamps.entries.joinToString("\n") { entry -> entry.key + TAB + entry.value }
+        /**
+         * Reads the counts out of the stored text. A line that is not "key=count" is
+         * left out, so a file that is empty or broken can never stop the launcher.
+         */
+        fun parseCounts(text: String): Map<String, Int> =
+            text.split('\n')
+                .mapNotNull { line ->
+                    val parts = line.trim().split('=')
+                    if (parts.size != 2) return@mapNotNull null
+                    val count = parts[1].toIntOrNull() ?: return@mapNotNull null
+                    parts[0] to count
+                }
+                .toMap()
 
-    private companion object {
-        const val PREFS_NAME = "glass_launcher_recent"
-        const val KEY = "recent_apps"
-        const val KEY_COUNTS = "launch_counts"
-        const val TAB = "\t"
-        const val MAX = 24
+        /**
+         * Reads the apps that were opened last, with the time they were opened. A
+         * line without a time comes from an older version and simply has no time.
+         */
+        fun parseStamps(text: String): LinkedHashMap<String, Long> {
+            val result = LinkedHashMap<String, Long>()
+            text.split('\n')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach { line ->
+                    val parts = line.split(TAB)
+                    val key = parts[0]
+                    if (key.isEmpty()) return@forEach
+                    result[key] = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+                }
+            return result
+        }
+
+        /** The counts as they are written down. */
+        fun writeCounts(counts: Map<String, Int>): String =
+            counts.entries.joinToString("\n") { entry -> entry.key + "=" + entry.value }
+
+        /** The list of apps as it is written down. */
+        fun writeStamps(stamps: LinkedHashMap<String, Long>): String =
+            stamps.entries.joinToString("\n") { entry -> entry.key + TAB + entry.value }
     }
 }
