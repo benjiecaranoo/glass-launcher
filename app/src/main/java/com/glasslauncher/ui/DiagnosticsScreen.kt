@@ -93,6 +93,12 @@ fun DiagnosticsScreen(
                 label = stringResource(R.string.diagnostics_crashes),
                 value = state.crashCount.toString(),
             )
+            if (state.crashReason.isNotBlank()) {
+                DiagnosticRow(
+                    label = stringResource(R.string.diagnostics_crash_reason),
+                    value = state.crashReason,
+                )
+            }
             DiagnosticRow(
                 label = stringResource(R.string.diagnostics_last_crash),
                 value = if (state.lastCrashAt > 0L) {

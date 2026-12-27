@@ -44,6 +44,8 @@ data class LauncherSettings(
     val smartRow: Boolean = true,
     /** The version that was running the last time the launcher was open. */
     val lastSeenVersion: String = "",
+    /** The plain list of apps instead of the full home screen. */
+    val simpleHome: Boolean = false,
 ) {
     /** Home pages scroll horizontally, so pins are effectively uncapped. */
     val maxPinned: Int get() = 240
@@ -81,6 +83,7 @@ class SettingsStore(context: Context) {
         autoTheme = prefs.getBoolean(KEY_AUTO_THEME, false),
         smartRow = prefs.getBoolean(KEY_SMART_ROW, true),
         lastSeenVersion = prefs.getString(KEY_LAST_VERSION, "").orEmpty(),
+        simpleHome = prefs.getBoolean(KEY_SIMPLE_HOME, false),
     )
 
     fun save(settings: LauncherSettings) {
@@ -107,6 +110,7 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_AUTO_THEME, settings.autoTheme)
             .putBoolean(KEY_SMART_ROW, settings.smartRow)
             .putString(KEY_LAST_VERSION, settings.lastSeenVersion)
+            .putBoolean(KEY_SIMPLE_HOME, settings.simpleHome)
             .apply()
     }
 
@@ -147,5 +151,6 @@ class SettingsStore(context: Context) {
         const val KEY_AUTO_THEME = "auto_theme"
         const val KEY_SMART_ROW = "smart_row"
         const val KEY_LAST_VERSION = "last_seen_version"
+        const val KEY_SIMPLE_HOME = "simple_home"
     }
 }

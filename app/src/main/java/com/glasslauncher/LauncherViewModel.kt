@@ -194,6 +194,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 safeMode = _state.value.safeMode,
                 crashCount = soft("read the crash counter", 0) { crashTracker.crashCount() },
                 lastCrashAt = soft("read the last crash", 0L) { crashTracker.lastCrashAt() },
+                crashReason = soft("read the crash reason", "") { crashTracker.lastCrashReason() },
                 recentKeys = soft("read the recent apps", emptyList<String>()) { launchStore.load() },
                 recentApps = soft("read the recent apps", emptyList<RecentApp>()) { launchStore.recentApps() },
                 libraryCategories = soft("read the categories", emptyMap<String, String>()) {
@@ -973,13 +974,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val dispatcher = Dispatchers.IO.limitedParallelism(ICON_PRELOAD_PARALLELISM)
             // What is on screen right now comes first.
             visible.forEach { entry ->
-                launch(dispatcher) { repository.loadIcon(entry) }
+                launch(dispatcher) { runCatching { repository.loadIcon(entry) } }
             }
             // The rest warms up in the background, so the app library opens instantly
             // without the first frame paying for it.
             delay(1200)
             apps.forEach { entry ->
-                launch(dispatcher) { repository.loadIcon(entry) }
+                launch(dispatcher) { runCatching { repository.loadIcon(entry) } }
             }
         }
     }

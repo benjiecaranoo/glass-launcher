@@ -304,11 +304,14 @@ fun LauncherApp(
                         error = state.loadError,
                     )
 
-                    state.safeMode -> SafeModeHome(
+                    // The plain list of apps, when the user asks for it or when
+                    // the full home screen keeps failing.
+                    state.safeMode || state.settings.simpleHome -> SafeModeHome(
                         apps = state.apps,
                         onLaunch = onLaunch,
                         onExitSafeMode = onExitSafeMode,
                         onReset = onResetLauncher,
+                        lastCrash = state.crashReason,
                     )
 
                     else -> {

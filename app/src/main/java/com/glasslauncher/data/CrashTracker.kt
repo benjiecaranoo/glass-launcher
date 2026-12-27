@@ -11,12 +11,18 @@ class CrashTracker(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun recordCrash() {
-        prefs.edit()
+    fun recordCrash(error: Throwable? = null) {
+        val editor = prefs.edit()
             .putInt(KEY_CRASHES, prefs.getInt(KEY_CRASHES, 0) + 1)
             .putLong(KEY_LAST_CRASH, System.currentTimeMillis())
-            .commit()
+        // The reason is kept, so the launcher can say what went wrong instead of
+        // only that something did.
+        if (error != null) editor.putString(KEY_REASON, LoadError.describe(error))
+        editor.commit()
     }
+
+    /** The reason of the last crash, or an empty text when there was none. */
+    fun lastCrashReason(): String = prefs.getString(KEY_REASON, "").orEmpty()
 
     /** How many crashes have been recorded since the last reset. */
     fun crashCount(): Int = prefs.getInt(KEY_CRASHES, 0)
@@ -47,5 +53,6 @@ class CrashTracker(context: Context) {
         private const val PREFS_NAME = "glass_launcher_crash"
         private const val KEY_CRASHES = "crash_count"
         private const val KEY_LAST_CRASH = "last_crash"
+        private const val KEY_REASON = "last_crash_reason"
     }
 }

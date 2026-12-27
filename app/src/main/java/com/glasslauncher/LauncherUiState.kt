@@ -25,6 +25,8 @@ data class LauncherUiState(
     val loadFailed: Boolean = false,
     /** What went wrong when the app list could not be read. */
     val loadError: String = "",
+    /** The reason of the last crash, so the launcher can say what happened. */
+    val crashReason: String = "",
     /** How many crashes have been counted, and when the last one happened. */
     val crashCount: Int = 0,
     val lastCrashAt: Long = 0L,

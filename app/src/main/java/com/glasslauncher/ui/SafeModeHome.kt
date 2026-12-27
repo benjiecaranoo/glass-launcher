@@ -35,6 +35,8 @@ fun SafeModeHome(
     onLaunch: (AppEntry) -> Unit,
     onExitSafeMode: () -> Unit,
     onReset: () -> Unit,
+    /** The reason of the last crash, so the user can report it. */
+    lastCrash: String = "",
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -53,6 +55,13 @@ fun SafeModeHome(
             style = TextStyle(color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp),
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
         )
+        if (lastCrash.isNotBlank()) {
+            Text(
+                text = stringResource(com.glasslauncher.R.string.safe_mode_last_crash, lastCrash),
+                style = TextStyle(color = Color(0xFFFF9B9B), fontSize = 12.sp),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()

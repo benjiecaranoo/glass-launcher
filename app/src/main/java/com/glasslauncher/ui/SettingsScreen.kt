@@ -412,6 +412,14 @@ fun SettingsScreen(
                 Text(stringResource(R.string.settings_bug_report))
             }
 
+            // The plain list of apps, for a phone where the full home screen is too
+            // much or keeps failing.
+            SwitchRow(
+                label = stringResource(R.string.settings_simple_home),
+                checked = settings.simpleHome,
+                onCheckedChange = { value -> onUpdate { it.copy(simpleHome = value) } },
+            )
+
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             SectionTitle(stringResource(R.string.settings_updates))
             TextButton(onClick = onCheckForUpdates) {

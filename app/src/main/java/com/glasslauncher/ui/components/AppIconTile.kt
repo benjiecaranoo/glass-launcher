@@ -66,7 +66,14 @@ fun rememberAppIcon(entry: AppEntry): ImageBitmap? {
     LocalIconCache.current[entry.key]?.let { return it }
     val loader = LocalIconLoader.current
     return produceState<ImageBitmap?>(initialValue = null, key1 = entry.key) {
-        value = loader(entry)
+        // A broken icon is not a reason to crash the launcher.
+        try {
+            value = loader(entry)
+        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            value = null
+        }
     }.value
 }
 

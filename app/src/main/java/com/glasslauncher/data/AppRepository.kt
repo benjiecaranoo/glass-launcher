@@ -159,18 +159,22 @@ class AppRepository(private val context: Context) {
         // A folder is not an app: it has no icon to look up.
         if (entry.isFolder || entry.isGap) return@withContext null
         iconCache[entry.key]?.let { return@withContext it }
-        // A pinned quick action wears the icon of the app it belongs to.
-        val themed = if (settings.load().useIconPack) {
-            themedDrawable(entry.packageName)
-        } else {
-            null
-        }
-        // Double-checked: two tiles can race on the same app.
-        val drawable = themed ?: runCatching {
-            packageManager.getActivityIcon(entry.componentName)
-        }.getOrNull() ?: return@withContext null
-        val bitmap = drawable.toImageBitmap(iconSizePx)
-        iconCache[entry.key] = bitmap
+        // A single broken icon must never take the launcher down, so every step of
+        // it is guarded. An app with a strange icon simply gets no icon.
+        val bitmap = runCatching {
+            // A pinned quick action wears the icon of the app it belongs to.
+            val themed = if (settings.load().useIconPack) {
+                themedDrawable(entry.packageName)
+            } else {
+                null
+            }
+            // Double-checked: two tiles can race on the same app.
+            val drawable = themed ?: runCatching {
+                packageManager.getActivityIcon(entry.componentName)
+            }.getOrNull() ?: return@runCatching null
+            drawable.toImageBitmap(iconSizePx)
+        }.getOrNull()
+        if (bitmap != null) iconCache[entry.key] = bitmap
         bitmap
     }
 
@@ -404,17 +408,25 @@ class AppRepository(private val context: Context) {
             picked.take(count)
         }
 
-    private fun Drawable.toImageBitmap(targetPx: Int): ImageBitmap {
-        val source = constantState?.newDrawable()?.mutate() ?: this
+    private fun Drawable.toImageBitmap(targetPx: Int): ImageBitmap? {
+        val size = targetPx.coerceAtLeast(16)
+        val source = runCatching { constantState?.newDrawable()?.mutate() }.getOrNull() ?: this
         val existing = (source as? BitmapDrawable)?.bitmap
         if (existing != null) {
-            val scaled = Bitmap.createScaledBitmap(existing, targetPx, targetPx, true)
-            return scaled.asImageBitmap()
+            val scaled = runCatching {
+                Bitmap.createScaledBitmap(existing, size, size, true)
+            }.getOrNull()
+            if (scaled != null) return scaled.asImageBitmap()
         }
-        val bitmap = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+        // A drawable that cannot be drawn into a bitmap simply gets no icon.
+        val bitmap = runCatching {
+            Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        }.getOrNull() ?: return null
         val canvas = Canvas(bitmap)
-        source.setBounds(0, 0, targetPx, targetPx)
-        source.draw(canvas)
+        runCatching {
+            source.setBounds(0, 0, size, size)
+            source.draw(canvas)
+        }
         return bitmap.asImageBitmap()
     }
 

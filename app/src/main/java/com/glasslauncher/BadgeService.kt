@@ -44,6 +44,11 @@ class BadgeService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(notification: StatusBarNotification) {
+        // A strange notification must never take the launcher down.
+        runCatching { handlePosted(notification) }
+    }
+
+    private fun handlePosted(notification: StatusBarNotification) {
         if (!countsOnce(notification)) return
         val previous = active.put(notification.key, notification.packageName)
         if (previous != notification.packageName) {
@@ -55,6 +60,10 @@ class BadgeService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(notification: StatusBarNotification) {
+        runCatching { handleRemoved(notification) }
+    }
+
+    private fun handleRemoved(notification: StatusBarNotification) {
         if (active.remove(notification.key) != null) {
             decrement(notification.packageName)
             refreshPreview(notification.packageName)

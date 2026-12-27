@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         if (previous === crashHandler) return
         val handler = Thread.UncaughtExceptionHandler { thread, error ->
-            runCatching { CrashTracker(applicationContext).recordCrash() }
+            runCatching { CrashTracker(applicationContext).recordCrash(error) }
             if (previous != null) {
                 previous.uncaughtException(thread, error)
             } else {
@@ -273,6 +273,7 @@ class MainActivity : ComponentActivity() {
                 "Folders" to state.folders.size.toString(),
                 "Crashes" to state.crashCount.toString(),
                 "Safe mode" to state.safeMode.toString(),
+                "Last crash" to state.crashReason,
             ),
         )
         val send = Intent(Intent.ACTION_SEND).apply {
